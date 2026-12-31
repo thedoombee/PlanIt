@@ -1,0 +1,441 @@
+// Tests d'intégration de l'API PlanIt.
+// Lance une vraie instance du serveur sur un port libre, avec une base temporaire
+// (PLANIT_DB) : la base de développement server/data/db.json n'est jamais touchée.
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSeed, YEAR } from '../server/seed.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 20000 + Math.floor(Math.random() * 20000);
+const BASE = `http://127.0.0.1:${PORT}/api`;
+const TODAY = (() => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+})();
+
+let child;
+let tempDir;
+let dbFile;
+let serverLog = '';
+
+/** Réécrit la base de test avec le jeu de démonstration. */
+function resetDb() {
+  writeFileSync(dbFile, JSON.stringify(buildSeed(), null, 2));
+}
+
+async function api(method, route, { body, raw } = {}) {
+  const hasBody = raw !== undefined || body !== undefined;
+  const res = await fetch(BASE + route, {
+    method,
+    headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
+    body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* réponse non JSON */
+  }
+  return { status: res.status, data, headers: res.headers, text };
+}
+
+const getState = async () => (await api('GET', '/state')).data;
+
+async function waitForServer() {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`Le serveur de test s'est arrêté.\n${serverLog}`);
+    try {
+      const res = await fetch(`${BASE}/health`);
+      if (res.ok) return;
+    } catch {
+      /* pas encore prêt */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Le serveur de test ne répond pas.\n${serverLog}`);
+}
+
+before(async () => {
+  tempDir = mkdtempSync(path.join(tmpdir(), 'planit-test-'));
+  dbFile = path.join(tempDir, 'db.json');
+  child = spawn(process.execPath, ['server/index.js'], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(PORT), PLANIT_DB: dbFile },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (chunk) => (serverLog += chunk));
+  child.stderr.on('data', (chunk) => (serverLog += chunk));
+  await waitForServer();
+});
+
+after(() => {
+  if (child && child.exitCode === null) child.kill();
+  if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+});
+
+/* ---------------------------------- Général --------------------------------- */
+
+test('santé, état initial et route inconnue', async () => {
+  resetDb();
+  const health = await api('GET', '/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.data, { ok: true });
+
+  const state = await getState();
+  assert.equal(state.projects.length, 4);
+  assert.equal(state.objectives.length, 13);
+  assert.equal(state.checkins.length, 45);
+  assert.ok(state.projects.every((p) => p.year === YEAR));
+
+  // Intégrité référentielle du jeu de démonstration
+  const objectives = new Map(state.objectives.map((o) => [o.id, o]));
+  for (const c of state.checkins) {
+    const objective = objectives.get(c.objectiveId);
+    assert.ok(objective, `check-in ${c.id} sans objectif`);
+    assert.equal(c.projectId, objective.projectId);
+  }
+
+  const unknown = await api('GET', '/nulle-part');
+  assert.equal(unknown.status, 404);
+  assert.ok(unknown.data.error);
+});
+
+/* --------------------------------- Projets ---------------------------------- */
+
+test('création de projet : validation, catégorie, année et illustration', async () => {
+  resetDb();
+
+  const noTitle = await api('POST', '/projects', { body: { title: '   ' } });
+  assert.equal(noTitle.status, 400);
+  assert.match(noTitle.data.error, /titre/);
+
+  const created = await api('POST', '/projects', {
+    body: { title: '  Apprendre le piano  ', description: ' Dix minutes par jour ', category: 'Travail', status: 'active', year: YEAR },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.projects.length, 5);
+  const project = created.data.projects.at(-1);
+  assert.equal(project.title, 'Apprendre le piano');
+  assert.equal(project.description, 'Dix minutes par jour');
+  assert.equal(project.art, 'cubes');
+  assert.equal(project.createdAt, TODAY);
+  assert.match(project.id, /^p_/);
+
+  const fallback = await api('POST', '/projects', { body: { title: 'Sans catégorie', year: YEAR } });
+  const other = fallback.data.projects.at(-1);
+  assert.equal(other.category, 'Autre');
+  assert.equal(other.status, 'active');
+  assert.ok(['coil', 'disc', 'cubes', 'stairs', 'grid', 'stack'].includes(other.art));
+});
+
+test('modification et suppression en cascade d’un projet', async () => {
+  resetDb();
+  const before = await getState();
+
+  const patched = await api('PATCH', '/projects/p_course', {
+    body: { title: 'Courir un semi', status: 'paused', category: 'Santé', description: 'Nouveau cap' },
+  });
+  assert.equal(patched.status, 200);
+  const project = patched.data.projects.find((p) => p.id === 'p_course');
+  assert.equal(project.title, 'Courir un semi');
+  assert.equal(project.status, 'paused');
+  assert.equal(project.description, 'Nouveau cap');
+
+  const emptyTitle = await api('PATCH', '/projects/p_course', { body: { title: '' } });
+  assert.equal(emptyTitle.status, 400);
+  const missing = await api('PATCH', '/projects/inconnu', { body: { title: 'X' } });
+  assert.equal(missing.status, 404);
+
+  // Suppression : le projet part avec ses objectifs et leurs check-ins, pas ceux des autres.
+  const removedObjectives = before.objectives.filter((o) => o.projectId === 'p_course');
+  const removedIds = new Set(removedObjectives.map((o) => o.id));
+  const expectedCheckins = before.checkins.filter((c) => c.projectId !== 'p_course' && !removedIds.has(c.objectiveId));
+
+  const deleted = await api('DELETE', '/projects/p_course');
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.data.projects.length, before.projects.length - 1);
+  assert.equal(deleted.data.objectives.length, before.objectives.length - removedObjectives.length);
+  assert.equal(deleted.data.checkins.length, expectedCheckins.length);
+  assert.ok(deleted.data.objectives.every((o) => o.projectId !== 'p_course'));
+  assert.ok(deleted.data.checkins.every((c) => c.projectId !== 'p_course' && !removedIds.has(c.objectiveId)));
+
+  const again = await api('DELETE', '/projects/p_course');
+  assert.equal(again.status, 404);
+});
+
+/* --------------------------------- Objectifs -------------------------------- */
+
+test('création d’objectif : les trois types de suivi et les erreurs', async () => {
+  resetDb();
+
+  const unknownProject = await api('POST', '/projects/inconnu/objectives', { body: { title: 'X' } });
+  assert.equal(unknownProject.status, 404);
+
+  const post = (body) => api('POST', '/projects/p_course/objectives', { body });
+
+  assert.equal((await post({ title: '' })).status, 400);
+  assert.match((await post({ title: 'X', metric: 'magique' })).data.error, /Type de suivi inconnu/);
+  assert.match((await post({ title: 'X', metric: 'number', start: 0, target: 0 })).data.error, /cible doit être différente/);
+  assert.match((await post({ title: 'X', metric: 'number', start: 'abc', target: 10 })).data.error, /nombres/);
+  assert.match((await post({ title: 'X', metric: 'percent', start: 150 })).data.error, /pourcentage de départ/);
+
+  const number = await post({ title: 'Kilomètres', metric: 'number', start: 10, target: 40, unit: 'km', deadline: '2026-12-31' });
+  assert.equal(number.status, 201);
+  const num = number.data.objectives.at(-1);
+  assert.equal(num.current, 10);
+  assert.equal(num.unit, 'km');
+  assert.equal(num.deadline, '2026-12-31');
+  assert.equal(num.completedAt, null);
+
+  const percent = await post({ title: 'Avancement', metric: 'percent', start: 25, target: 999, unit: 'ignorée' });
+  const pct = percent.data.objectives.at(-1);
+  assert.equal(pct.start, 25);
+  assert.equal(pct.target, 100);
+  assert.equal(pct.unit, '%');
+  assert.equal(pct.current, 25);
+
+  const check = await post({ title: 'Dossier déposé', metric: 'check', start: 5, target: 9, unit: 'x', deadline: 'pas-une-date' });
+  const chk = check.data.objectives.at(-1);
+  assert.equal(chk.start, 0);
+  assert.equal(chk.target, 1);
+  assert.equal(chk.current, 0);
+  assert.equal(chk.unit, '');
+  assert.equal(chk.deadline, '');
+});
+
+test('modification d’objectif : cible, changement de type, valeur actuelle conservée', async () => {
+  resetDb();
+
+  const created = await api('POST', '/projects/p_course/objectives', {
+    body: { title: 'Séances', metric: 'number', start: 0, target: 20, unit: 'séances' },
+  });
+  const objective = created.data.objectives.at(-1);
+
+  await api('POST', `/objectives/${objective.id}/checkins`, { body: { value: 8 } });
+
+  // Nouvelle cible : la valeur actuelle est conservée.
+  const retarget = await api('PATCH', `/objectives/${objective.id}`, { body: { target: 40, title: 'Séances de sport' } });
+  assert.equal(retarget.status, 200);
+  let updated = retarget.data.objectives.find((o) => o.id === objective.id);
+  assert.equal(updated.target, 40);
+  assert.equal(updated.current, 8);
+  assert.equal(updated.title, 'Séances de sport');
+  assert.equal(updated.completedAt, null);
+
+  // Départ relevé au-dessus de la valeur actuelle : la valeur actuelle suit.
+  updated = (await api('PATCH', `/objectives/${objective.id}`, { body: { start: 12 } })).data.objectives.find((o) => o.id === objective.id);
+  assert.equal(updated.start, 12);
+  assert.equal(updated.current, 12);
+
+  // Passage nombre -> case : la valeur actuelle est ramenée à 0/1.
+  updated = (await api('PATCH', `/objectives/${objective.id}`, { body: { metric: 'check' } })).data.objectives.find((o) => o.id === objective.id);
+  assert.equal(updated.metric, 'check');
+  assert.equal(updated.target, 1);
+  assert.equal(updated.unit, '');
+  assert.ok(updated.current === 0 || updated.current === 1);
+
+  // Erreurs
+  assert.equal((await api('PATCH', '/objectives/inconnu', { body: { title: 'X' } })).status, 404);
+  assert.equal((await api('PATCH', `/objectives/${objective.id}`, { body: { title: '' } })).status, 400);
+  assert.equal((await api('PATCH', `/objectives/${objective.id}`, { body: { metric: 'percent', start: 101 } })).status, 400);
+});
+
+test('suppression d’un objectif : son journal part avec lui', async () => {
+  resetDb();
+  const before = await getState();
+  const objective = before.objectives.find((o) => before.checkins.some((c) => c.objectiveId === o.id));
+  const removedCount = before.checkins.filter((c) => c.objectiveId === objective.id).length;
+
+  const deleted = await api('DELETE', `/objectives/${objective.id}`);
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.data.checkins.length, before.checkins.length - removedCount);
+  assert.ok(deleted.data.checkins.every((c) => c.objectiveId !== objective.id));
+
+  assert.equal((await api('DELETE', `/objectives/${objective.id}`)).status, 404);
+});
+
+/* --------------------------------- Check-ins -------------------------------- */
+
+test('check-ins numériques : delta, complétion, réouverture et refus', async () => {
+  resetDb();
+  const created = await api('POST', '/projects/p_course/objectives', {
+    body: { title: 'Pompes', metric: 'number', start: 0, target: 20, unit: 'pompes' },
+  });
+  const id = created.data.objectives.at(-1).id;
+  const post = (body) => api('POST', `/objectives/${id}/checkins`, { body });
+  const current = (data) => data.objectives.find((o) => o.id === id);
+
+  assert.equal((await api('POST', '/objectives/inconnu/checkins', { body: { value: 1 } })).status, 404);
+  assert.match((await post({ value: 'abc' })).data.error, /numérique/);
+  assert.match((await post({ value: -1 })).data.error, /inférieure au point de départ/);
+
+  let res = await post({ value: 8, note: '  bonne séance  ', date: '2026-03-04' });
+  assert.equal(res.status, 201);
+  let checkin = res.data.checkins.at(-1);
+  assert.equal(checkin.value, 8);
+  assert.equal(checkin.delta, 8);
+  assert.equal(checkin.note, 'bonne séance');
+  assert.equal(checkin.date, '2026-03-04');
+  assert.equal(checkin.projectId, 'p_course');
+  assert.equal(current(res.data).current, 8);
+  assert.equal(current(res.data).completedAt, null);
+
+  res = await post({ value: 20 });
+  checkin = res.data.checkins.at(-1);
+  assert.equal(checkin.delta, 12);
+  assert.equal(current(res.data).current, 20);
+  assert.equal(current(res.data).completedAt, TODAY);
+
+  // Redescendre sous la cible rouvre l'objectif.
+  res = await post({ value: 5, date: 'date-invalide' });
+  checkin = res.data.checkins.at(-1);
+  assert.equal(checkin.delta, -15);
+  assert.equal(checkin.date, TODAY);
+  assert.equal(current(res.data).current, 5);
+  assert.equal(current(res.data).completedAt, null);
+
+  // Le journal garde l'historique complet.
+  const journal = res.data.checkins.filter((c) => c.objectiveId === id);
+  assert.deepEqual(journal.map((c) => c.value), [8, 20, 5]);
+  assert.deepEqual(journal.map((c) => c.delta), [8, 12, -15]);
+});
+
+test('check-ins : pourcentage borné à 100 et objectif « case »', async () => {
+  resetDb();
+  const pct = (await api('POST', '/projects/p_course/objectives', { body: { title: 'Pct', metric: 'percent', start: 20 } })).data.objectives.at(-1);
+  const high = await api('POST', `/objectives/${pct.id}/checkins`, { body: { value: 150 } });
+  assert.equal(high.status, 201);
+  assert.equal(high.data.checkins.at(-1).value, 100);
+  assert.equal(high.data.objectives.find((o) => o.id === pct.id).completedAt, TODAY);
+
+  const chk = (await api('POST', '/projects/p_course/objectives', { body: { title: 'Case', metric: 'check' } })).data.objectives.at(-1);
+  let res = await api('POST', `/objectives/${chk.id}/checkins`, { body: { value: true, note: 'Fait' } });
+  assert.equal(res.data.checkins.at(-1).value, 1);
+  assert.equal(res.data.checkins.at(-1).delta, 1);
+  assert.equal(res.data.objectives.find((o) => o.id === chk.id).current, 1);
+  assert.ok(res.data.objectives.find((o) => o.id === chk.id).completedAt);
+
+  res = await api('POST', `/objectives/${chk.id}/checkins`, { body: { value: 0 } });
+  assert.equal(res.data.checkins.at(-1).value, 0);
+  assert.equal(res.data.objectives.find((o) => o.id === chk.id).current, 0);
+  assert.equal(res.data.objectives.find((o) => o.id === chk.id).completedAt, null);
+});
+
+/* --------------------------- Sauvegarde (export/import) ---------------------- */
+
+test('export : en-tête de téléchargement et contenu complet', async () => {
+  resetDb();
+  const res = await api('GET', '/export');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-disposition') ?? '', /attachment; filename="planit-sauvegarde-\d{4}-\d{2}-\d{2}\.json"/);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.data.app, 'PlanIt');
+  assert.equal(res.data.version, 1);
+  assert.ok(!Number.isNaN(Date.parse(res.data.exportedAt)));
+  assert.equal(res.data.projects.length, 4);
+  assert.equal(res.data.objectives.length, 13);
+  assert.equal(res.data.checkins.length, 45);
+});
+
+test('import : aller-retour fidèle avec l’export', async () => {
+  resetDb();
+  const exported = (await api('GET', '/export')).data;
+  const backup = { projects: exported.projects, objectives: exported.objectives, checkins: exported.checkins };
+
+  const res = await api('POST', '/import', { body: exported });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.data, backup);
+  assert.deepEqual(await getState(), backup);
+});
+
+test('import : fichiers invalides refusés sans toucher aux données', async () => {
+  resetDb();
+  const before = await getState();
+  const project = { id: 'p1', title: 'Projet' };
+  const objective = { id: 'o1', projectId: 'p1', title: 'Objectif', metric: 'number', start: 0, target: 10 };
+  const cases = [
+    [{}, /Sauvegarde incomplète/],
+    [[], /pas une sauvegarde/],
+    [{ projects: [], objectives: [] }, /Sauvegarde incomplète/],
+    [{ projects: [project, { ...project, title: 'Doublon' }], objectives: [], checkins: [] }, /partagent l'identifiant/],
+    [{ projects: [{ id: 'p1', title: '  ' }], objectives: [], checkins: [] }, /pas de titre/],
+    [{ projects: [project], objectives: [{ ...objective, projectId: 'absent' }], checkins: [] }, /projet absent/],
+    [{ projects: [project], objectives: [{ ...objective, metric: 'magique' }], checkins: [] }, /type de suivi inconnu/],
+    [{ projects: [project], objectives: [{ ...objective, start: 5, target: 5 }], checkins: [] }, /cible invalides/],
+    [{ projects: [project], objectives: [{ ...objective, metric: 'percent', start: 120 }], checkins: [] }, /pourcentage de départ/],
+    [{ projects: [project], objectives: [objective, { ...objective, title: 'Bis' }], checkins: [] }, /partagent l'identifiant/],
+    [{ projects: [project], objectives: [objective], checkins: [{ id: 'c1', objectiveId: 'absent', value: 3 }] }, /objectif absent/],
+    [{ projects: [project], objectives: [objective], checkins: [{ id: 'c1', objectiveId: 'o1', value: 'abc' }] }, /valeur invalide/],
+  ];
+  for (const [body, pattern] of cases) {
+    const res = await api('POST', '/import', { body });
+    assert.equal(res.status, 400, `aurait dû refuser : ${JSON.stringify(body).slice(0, 90)}`);
+    assert.match(res.data.error, pattern);
+  }
+
+  // Trop volumineux (limites métier)
+  const tooMany = { projects: Array.from({ length: 101 }, (_, i) => ({ id: `p${i}`, title: `Projet ${i}` })), objectives: [], checkins: [] };
+  const limited = await api('POST', '/import', { body: tooMany });
+  assert.equal(limited.status, 400);
+  assert.match(limited.data.error, /trop volumineuse/);
+
+  // JSON mal formé et corps démesuré
+  const broken = await api('POST', '/import', { raw: '{ pas du json' });
+  assert.equal(broken.status, 400);
+  assert.match(broken.data.error, /JSON valide/);
+  const huge = await api('POST', '/import', { raw: `{"x":"${'a'.repeat(1_100_000)}"}` });
+  assert.equal(huge.status, 413);
+  assert.match(huge.data.error, /trop volumineux/);
+
+  assert.deepEqual(await getState(), before);
+});
+
+test('import : sauvegarde minimale complétée proprement', async () => {
+  resetDb();
+  const minimal = {
+    projects: [{ id: 'pa', title: 'Projet manuel', year: 2027 }],
+    objectives: [
+      { id: 'oa', projectId: 'pa', title: 'Lire', metric: 'number', start: 0, target: 10, current: 4, unit: 'livres' },
+      { id: 'ob', projectId: 'pa', title: 'Jalon', metric: 'check', current: 9 },
+      { id: 'oc', projectId: 'pa', title: 'Avancer', metric: 'percent', start: 30, current: 150 },
+    ],
+    checkins: [{ id: 'ca', objectiveId: 'oa', value: 4, date: '2026-12-30' }],
+  };
+  const res = await api('POST', '/import', { body: minimal });
+  assert.equal(res.status, 200);
+  const [p] = res.data.projects;
+  const [oa, ob, oc] = res.data.objectives;
+  const [ca] = res.data.checkins;
+
+  assert.deepEqual(p, {
+    id: 'pa',
+    title: 'Projet manuel',
+    description: '',
+    category: 'Autre',
+    status: 'active',
+    year: 2027,
+    art: 'coil',
+    createdAt: TODAY,
+  });
+  assert.equal(oa.current, 4);
+  assert.equal(oa.unit, 'livres');
+  assert.equal(oa.deadline, '');
+  assert.deepEqual([ob.start, ob.target, ob.current, ob.unit], [0, 1, 1, '']);
+  assert.deepEqual([oc.start, oc.target, oc.current, oc.unit], [30, 100, 100, '%']);
+  assert.equal(ca.projectId, 'pa');
+  assert.equal(ca.objectiveId, 'oa');
+  assert.equal(ca.date, '2026-12-30');
+  assert.equal(ca.note, '');
+
+  // L'import remplace bien tout le contenu précédent.
+  const state = await getState();
+  assert.equal(state.projects.length, 1);
+  assert.equal(state.projects[0].id, 'pa');
+});
