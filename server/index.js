@@ -6,7 +6,8 @@ import { buildSeed } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
-const DB_FILE = path.join(DATA_DIR, 'db.json');
+// PLANIT_DB permet de faire tourner une instance sur un autre fichier (tests, démo…).
+const DB_FILE = process.env.PLANIT_DB ? path.resolve(process.env.PLANIT_DB) : path.join(DATA_DIR, 'db.json');
 const DIST = path.join(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT) || 8787;
 
@@ -23,6 +24,8 @@ const ART_BY_CATEGORY = {
   Autre: 'coil',
 };
 const ART_CYCLE = ['coil', 'disc', 'cubes', 'stairs', 'grid', 'stack'];
+const BACKUP_VERSION = 1;
+const IMPORT_LIMITS = { projects: 100, objectives: 500, checkins: 5000 };
 
 function ensureDb() {
   if (!fs.existsSync(DB_FILE)) {
@@ -291,6 +294,153 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
   res.status(201).json(db);
 });
 
+/* ------------------------- Sauvegarde (export / import) --------------------- */
+
+function isIsoDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`));
+}
+
+function isoOr(value, fallback) {
+  return isIsoDate(value) ? value : fallback;
+}
+
+/** Valide une sauvegarde et renvoie un état propre, ou une erreur lisible. */
+function sanitizeBackup(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { error: "Ce fichier ne contient pas une sauvegarde PlanIt." };
+  }
+  const { projects: pIn, objectives: oIn, checkins: cIn } = body;
+  if (!Array.isArray(pIn) || !Array.isArray(oIn) || !Array.isArray(cIn)) {
+    return { error: 'Sauvegarde incomplète : il faut les projets, les objectifs et les check-ins.' };
+  }
+  if (pIn.length > IMPORT_LIMITS.projects || oIn.length > IMPORT_LIMITS.objectives || cIn.length > IMPORT_LIMITS.checkins) {
+    return {
+      error: `Sauvegarde trop volumineuse (maximum ${IMPORT_LIMITS.projects} projets, ${IMPORT_LIMITS.objectives} objectifs, ${IMPORT_LIMITS.checkins} check-ins).`,
+    };
+  }
+
+  const today = todayISO();
+  const year = new Date().getFullYear();
+  const projects = [];
+  const projectIds = new Set();
+  for (const raw of pIn) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Un projet de la sauvegarde est invalide.' };
+    const id = text(raw.id);
+    const title = text(raw.title);
+    if (!id) return { error: "Un projet de la sauvegarde n'a pas d'identifiant." };
+    if (projectIds.has(id)) return { error: `Deux projets partagent l'identifiant « ${id} ».` };
+    if (!title) return { error: "Un projet de la sauvegarde n'a pas de titre." };
+    projectIds.add(id);
+    const category = CATEGORIES.includes(raw.category) ? raw.category : 'Autre';
+    const y = Number(raw.year);
+    projects.push({
+      id,
+      title: title.slice(0, 120),
+      description: text(raw.description).slice(0, 600),
+      category,
+      status: STATUSES.includes(raw.status) ? raw.status : 'active',
+      year: Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : year,
+      art: ART_CYCLE.includes(raw.art) ? raw.art : ART_BY_CATEGORY[category],
+      createdAt: isoOr(raw.createdAt, today),
+    });
+  }
+
+  const objectives = [];
+  const objectiveById = new Map();
+  for (const raw of oIn) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Un objectif de la sauvegarde est invalide.' };
+    const id = text(raw.id);
+    const title = text(raw.title);
+    if (!id) return { error: "Un objectif de la sauvegarde n'a pas d'identifiant." };
+    if (objectiveById.has(id)) return { error: `Deux objectifs partagent l'identifiant « ${id} ».` };
+    if (!projectIds.has(raw.projectId)) return { error: `L'objectif « ${title || id} » référence un projet absent de la sauvegarde.` };
+    if (!title) return { error: "Un objectif de la sauvegarde n'a pas de titre." };
+    const metric = raw.metric;
+    if (!METRICS.includes(metric)) return { error: `L'objectif « ${title} » a un type de suivi inconnu.` };
+
+    let start = 0;
+    let target = 1;
+    let unit = '';
+    if (metric === 'percent') {
+      start = num(raw.start, NaN);
+      target = 100;
+      if (!Number.isFinite(start) || start < 0 || start > 100) {
+        return { error: `L'objectif « ${title} » a un pourcentage de départ invalide.` };
+      }
+      unit = '%';
+    } else if (metric === 'number') {
+      start = num(raw.start, NaN);
+      target = num(raw.target, NaN);
+      if (!Number.isFinite(start) || !Number.isFinite(target) || target === start) {
+        return { error: `L'objectif « ${title} » a des valeurs de départ ou de cible invalides.` };
+      }
+      unit = text(raw.unit).slice(0, 24);
+    }
+
+    let current = num(raw.current, start);
+    if (metric === 'check') current = current >= 1 ? 1 : 0;
+    else current = Math.max(start, metric === 'percent' ? Math.min(100, current) : current);
+
+    const objective = {
+      id,
+      projectId: raw.projectId,
+      title: title.slice(0, 160),
+      description: text(raw.description).slice(0, 400),
+      metric,
+      unit,
+      start,
+      target,
+      deadline: isoOr(raw.deadline, ''),
+      current,
+      createdAt: isoOr(raw.createdAt, today),
+      completedAt: isIsoDate(raw.completedAt) ? raw.completedAt : null,
+    };
+    objectiveById.set(id, objective);
+    objectives.push(objective);
+  }
+
+  const checkins = [];
+  const checkinIds = new Set();
+  for (const raw of cIn) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Un check-in de la sauvegarde est invalide.' };
+    const id = text(raw.id);
+    if (!id) return { error: "Un check-in de la sauvegarde n'a pas d'identifiant." };
+    if (checkinIds.has(id)) return { error: `Deux check-ins partagent l'identifiant « ${id} ».` };
+    const objective = objectiveById.get(raw.objectiveId);
+    if (!objective) return { error: "Un check-in référence un objectif absent de la sauvegarde." };
+    const value = num(raw.value, NaN);
+    if (!Number.isFinite(value)) return { error: `Le check-in du ${text(raw.date) || id} a une valeur invalide.` };
+    checkinIds.add(id);
+    const date = isoOr(raw.date, today);
+    checkins.push({
+      id,
+      objectiveId: objective.id,
+      projectId: objective.projectId,
+      date,
+      value: objective.metric === 'check' ? (value >= 1 ? 1 : 0) : value,
+      delta: num(raw.delta, 0),
+      note: text(raw.note).slice(0, 300),
+      createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : `${date}T12:00:00.000Z`,
+    });
+  }
+
+  return { value: { projects, objectives, checkins } };
+}
+
+app.get('/api/export', (_req, res) => {
+  const db = read();
+  res.setHeader('Content-Disposition', `attachment; filename="planit-sauvegarde-${todayISO()}.json"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ app: 'PlanIt', version: BACKUP_VERSION, exportedAt: new Date().toISOString(), ...db });
+});
+
+app.post('/api/import', (req, res) => {
+  const parsed = sanitizeBackup(req.body);
+  if ('error' in parsed) return fail(res, 400, parsed.error);
+  write(parsed.value);
+  res.json(parsed.value);
+});
+
 /* ------------------------------- Static (prod) ------------------------------ */
 
 if (fs.existsSync(DIST)) {
@@ -304,6 +454,8 @@ if (fs.existsSync(DIST)) {
 app.use('/api', (_req, res) => fail(res, 404, 'Route inconnue.'));
 
 app.use((err, _req, res, _next) => {
+  if (err?.type === 'entity.too.large') return fail(res, 413, 'Fichier trop volumineux (1 Mo maximum).');
+  if (err?.type === 'entity.parse.failed') return fail(res, 400, "Le fichier n'est pas un JSON valide.");
   console.error(err);
   res.status(500).json({ error: 'Erreur interne du serveur.' });
 });

@@ -16,6 +16,8 @@ npm run dev
 
 Les deux ports sont stricts : si l'un est déjà occupé, le démarrage s'arrête avec un message explicite plutôt que de tourner sur un port différent. Dans ce cas, une autre instance de PlanIt tourne déjà : ferme-la avant de relancer.
 
+Variables d'environnement utiles côté serveur : `PORT` (8787 par défaut) et `PLANIT_DB` (chemin d'un autre fichier de données, pour tester sans toucher à `server/data/db.json`).
+
 En production :
 
 ```bash
@@ -37,6 +39,13 @@ L'app et l'API sont alors servies sur http://localhost:8787.
 ## Données
 
 Tout est stocké dans `server/data/db.json` (créé au premier lancement avec un jeu de démonstration : 4 projets, 13 objectifs, 45 check-ins répartis sur l'année). Supprime le fichier puis relance le serveur pour repartir des données de démo.
+
+## Sauvegarde
+
+Le pied de page de chaque écran propose deux actions :
+
+- **Exporter mes données** : télécharge `planit-sauvegarde-AAAA-MM-JJ.json` (`GET /api/export`).
+- **Importer une sauvegarde** : demande confirmation, puis remplace tout le contenu par le fichier choisi (`POST /api/import`). Le serveur valide la structure et les liens entre projets, objectifs et check-ins ; si le fichier est invalide, un message explique pourquoi et les données existantes ne sont pas touchées. Limites : 100 projets, 500 objectifs, 5 000 check-ins, 1 Mo.
 
 ## Stack et structure
 

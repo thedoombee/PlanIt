@@ -44,4 +44,5 @@ export const api = {
   deleteObjective: (id: string) => request<AppState>(`/objectives/${id}`, { method: 'DELETE' }),
   addCheckin: (objectiveId: string, input: CheckInInput) =>
     request<AppState>(`/objectives/${objectiveId}/checkins`, send('POST', input)),
+  importData: (backup: unknown) => request<AppState>('/import', send('POST', backup)),
 };

@@ -16,6 +16,7 @@ interface StoreValue {
   updateObjective: (id: string, input: Partial<ObjectiveInput>) => Promise<void>;
   deleteObjective: (id: string) => Promise<void>;
   addCheckin: (objectiveId: string, input: CheckInInput) => Promise<void>;
+  importData: (backup: unknown) => Promise<void>;
 }
 
 const StoreCtx = createContext<StoreValue | null>(null);
@@ -59,6 +60,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateObjective: (id, input) => run(() => api.updateObjective(id, input)),
       deleteObjective: (id) => run(() => api.deleteObjective(id)),
       addCheckin: (objectiveId, input) => run(() => api.addCheckin(objectiveId, input)),
+      importData: (backup) => run(() => api.importData(backup)),
     };
   }, [state, loading, error, reload]);
 
