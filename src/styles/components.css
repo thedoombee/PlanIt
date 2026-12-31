@@ -363,7 +363,8 @@
   max-height: 230px;
   margin-top: 0.65rem;
   padding: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   list-style: none;
 }
 .history__item {
@@ -382,7 +383,7 @@
   align-self: center;
   width: 1.7rem;
   height: 1.7rem;
-  margin: -0.3rem -0.35rem -0.3rem 0;
+  margin: -0.3rem 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -425,7 +426,7 @@
   white-space: nowrap;
 }
 .history__value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.45rem; font-weight: 600; }
-.history__note { grid-column: 2; font-size: 0.82rem; color: rgba(243, 242, 238, 0.72); }
+.history__note { grid-column: 2; font-size: 0.82rem; color: rgba(243, 242, 238, 0.72); overflow-wrap: anywhere; }
 
 .delta {
   padding: 0.1em 0.42em;
