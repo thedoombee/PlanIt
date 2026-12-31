@@ -27,6 +27,14 @@ npm start
 
 L'app et l'API sont alors servies sur http://localhost:8787.
 
+## Tests
+
+```bash
+npm test
+```
+
+La suite (`tests/api.test.mjs`, lancée par le lanceur intégré de Node, sans dépendance supplémentaire) démarre une instance isolée du serveur sur un port libre avec une base temporaire (`PLANIT_DB`) : elle ne touche ni à `server/data/db.json` ni à une instance `npm run dev` déjà lancée. Elle couvre les projets, les objectifs, les check-ins, la suppression en cascade et l'export/import.
+
 ## Ce que l'app sait faire
 
 - **Revue** (`/`) : héros avec le projet et l'objectif à surveiller, bandes de projets à déplier, liste d'objectifs à cocher pour ouvrir le panneau de suivi, aperçu du rythme mensuel et collage éditorial de fin d'année.
