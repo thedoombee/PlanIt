@@ -124,7 +124,6 @@ export function ObjectiveDialog({ open, onClose, objective, projectId }: Props) 
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Ex. Courir 10 km sans m'arrêter"
-            autoFocus
             maxLength={100}
             required
           />

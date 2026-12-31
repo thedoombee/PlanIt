@@ -89,7 +89,6 @@ export function ProjectDialog({ open, onClose, project }: Props) {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Ex. Courir 10 km"
-            autoFocus
             maxLength={80}
             required
           />
