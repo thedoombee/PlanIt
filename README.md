@@ -14,6 +14,8 @@ npm run dev
 - Application : http://localhost:5173 (Vite, proxy `/api` vers le serveur)
 - API : http://localhost:8787
 
+Les deux ports sont stricts : si l'un est déjà occupé, le démarrage s'arrête avec un message explicite plutôt que de tourner sur un port différent. Dans ce cas, une autre instance de PlanIt tourne déjà : ferme-la avant de relancer.
+
 En production :
 
 ```bash
