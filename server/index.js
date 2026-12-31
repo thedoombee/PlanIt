@@ -226,8 +226,11 @@ app.patch('/api/objectives/:id', (req, res) => {
   if (v.metric !== objective.metric) {
     objective.current = v.metric === 'check' ? (objective.current >= 1 ? 1 : 0) : v.start;
   } else if (v.metric !== 'check') {
-    // On garde la valeur actuelle, bornée par le nouveau départ si besoin.
-    if (objective.current < v.start) objective.current = v.start;
+    // On garde la valeur actuelle ; si le nouveau cadre la place derrière le départ, on la ramène au départ.
+    const descending = v.target < v.start;
+    if (descending ? objective.current > v.start : objective.current < v.start) {
+      objective.current = v.start;
+    }
   } else {
     objective.current = Math.min(1, Math.max(0, objective.current));
   }
@@ -263,8 +266,15 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
     value = num(body.value, NaN);
     if (!Number.isFinite(value)) return fail(res, 400, 'Entre une valeur numérique.');
     if (objective.metric === 'percent') value = Math.min(100, Math.max(0, value));
-    if (value < objective.start) {
-      return fail(res, 400, "La valeur ne peut pas être inférieure au point de départ.");
+    const descending = objective.target < objective.start;
+    if (descending ? value > objective.start : value < objective.start) {
+      return fail(
+        res,
+        400,
+        descending
+          ? 'La valeur ne peut pas être supérieure au point de départ.'
+          : 'La valeur ne peut pas être inférieure au point de départ.',
+      );
     }
   }
 
@@ -409,7 +419,9 @@ function sanitizeBackup(body) {
 
     let current = num(raw.current, start);
     if (metric === 'check') current = current >= 1 ? 1 : 0;
-    else current = Math.max(start, metric === 'percent' ? Math.min(100, current) : current);
+    else if (metric === 'percent') current = Math.max(start, Math.min(100, current));
+    else if (target < start) current = Math.min(start, current);
+    else current = Math.max(start, current);
 
     const objective = {
       id,

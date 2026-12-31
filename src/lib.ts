@@ -37,6 +37,16 @@ export function objectiveProgress(o: Objective) {
   return clamp((o.current - o.start) / span);
 }
 
+/** +1 si l'objectif monte vers sa cible, -1 s'il descend (cible inférieure au départ). */
+export function objectiveDirection(o: Pick<Objective, 'metric' | 'start' | 'target'>) {
+  return o.metric === 'number' && o.target < o.start ? -1 : 1;
+}
+
+/** Vrai si un écart va dans le sens de l'objectif (positif quand il monte, négatif quand il descend). */
+export function deltaIsProgress(delta: number, o: Pick<Objective, 'metric' | 'start' | 'target'>) {
+  return delta * objectiveDirection(o) > 0;
+}
+
 export function objectiveStatus(o: Objective): ObjStatus {
   if (objectiveProgress(o) >= 1) return 'done';
   const days = daysUntil(o.deadline);

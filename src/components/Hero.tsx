@@ -37,7 +37,7 @@ export function Hero({ projects, objectives, checkins, year }: HeroProps) {
         ? `Un jalon à cocher. ${deadlineLabel(focus.deadline)}.`
         : 'Un jalon à cocher, sans échéance fixée pour le moment.';
     } else {
-      const remaining = Math.max(0, focus.target - focus.current);
+      const remaining = Math.abs(focus.target - focus.current);
       const last = checkins
         .filter((c) => c.objectiveId === focus.id)
         .sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -45,7 +45,7 @@ export function Hero({ projects, objectives, checkins, year }: HeroProps) {
         remaining > 0
           ? `Il reste ${fmtValue(remaining, focus.unit)} pour boucler cet objectif.` +
             (last ? ` Dernier check-in le ${new Date(last.date + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}.` : ' Aucun check-in pour le moment.')
-          : 'La cible est atteinte. Il reste à cloturer le suivi.';
+          : 'La cible est atteinte. Il reste à clôturer le suivi.';
     }
     if (status === 'late' && focus.deadline) sentence = `Échéance dépassée depuis ${Math.abs(daysUntil(focus.deadline) ?? 0)} jours. ` + sentence;
   }

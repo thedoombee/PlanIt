@@ -406,6 +406,67 @@ test('suppression d’un check-in : objectif « case », erreurs et isolement', 
 
 /* --------------------------- Sauvegarde (export/import) ---------------------- */
 
+test('objectif à la baisse : cible sous le départ, check-ins, suppression et import', async () => {
+  resetDb();
+  const created = await api('POST', '/projects/p_course/objectives', {
+    body: { title: 'Perdre du poids', metric: 'number', start: 85, target: 75, unit: 'kg' },
+  });
+  assert.equal(created.status, 201);
+  const id = created.data.objectives.at(-1).id;
+  const post = (body) => api('POST', `/objectives/${id}/checkins`, { body });
+  const current = (data) => data.objectives.find((o) => o.id === id);
+
+  assert.equal(current(created.data).current, 85);
+  // Interdit de monter au-dessus du point de départ quand la cible est plus basse.
+  assert.match((await post({ value: 86 })).data.error, /supérieure au point de départ/);
+
+  let res = await post({ value: 82, date: '2026-03-01' });
+  assert.equal(res.status, 201);
+  assert.equal(res.data.checkins.at(-1).delta, -3);
+  assert.equal(current(res.data).current, 82);
+  assert.equal(current(res.data).completedAt, null);
+
+  res = await post({ value: 75, date: '2026-04-01' });
+  assert.equal(res.data.checkins.at(-1).delta, -7);
+  assert.equal(current(res.data).current, 75);
+  assert.equal(current(res.data).completedAt, '2026-04-01');
+
+  // Remonter au-dessus de la cible rouvre l'objectif.
+  res = await post({ value: 78, date: '2026-05-01' });
+  assert.equal(res.data.checkins.at(-1).delta, 3);
+  assert.equal(current(res.data).completedAt, null);
+
+  // Supprimer le check-in à 75 recalcule les écarts restants.
+  const targetCheckin = res.data.checkins.filter((c) => c.objectiveId === id).find((c) => c.value === 75);
+  res = await api('DELETE', `/objectives/${id}/checkins/${targetCheckin.id}`);
+  assert.equal(res.status, 200);
+  const remaining = res.data.checkins.filter((c) => c.objectiveId === id);
+  assert.deepEqual(remaining.map((c) => c.value), [82, 78]);
+  assert.deepEqual(remaining.map((c) => c.delta), [-3, -4]);
+  assert.equal(current(res.data).current, 78);
+
+  // Changer de cadre : la valeur actuelle reste tant qu'elle est derrière le départ...
+  res = await api('PATCH', `/objectives/${id}`, { body: { start: 85, target: 80 } });
+  assert.equal(current(res.data).current, 78);
+  // ... et elle est ramenée au départ si le nouveau cadre la dépasse.
+  res = await api('PATCH', `/objectives/${id}`, { body: { start: 70, target: 60 } });
+  assert.equal(current(res.data).start, 70);
+  assert.equal(current(res.data).current, 70);
+
+  // Import : un objectif à la baisse borne la valeur actuelle par le départ (et non par 0).
+  const imported = await api('POST', '/import', {
+    body: {
+      projects: [{ id: 'pb', title: 'Baisse' }],
+      objectives: [{ id: 'ob', projectId: 'pb', title: 'Baisse', metric: 'number', start: 80, target: 70, current: 90, unit: 'kg' }],
+      checkins: [],
+    },
+  });
+  assert.equal(imported.status, 200);
+  assert.equal(imported.data.objectives[0].current, 80);
+  assert.equal(imported.data.objectives[0].target, 70);
+  resetDb();
+});
+
 test('export : en-tête de téléchargement et contenu complet', async () => {
   resetDb();
   const res = await api('GET', '/export');
