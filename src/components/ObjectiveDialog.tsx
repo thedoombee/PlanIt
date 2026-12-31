@@ -12,7 +12,7 @@ interface Props {
 }
 
 const METRICS: { value: Metric; label: string; hint: string }[] = [
-  { value: 'number', label: 'Nombre', hint: 'Une quantité qui monte : kilomètres, livres, prospects…' },
+  { value: 'number', label: 'Nombre', hint: 'Une quantité qui monte ou qui baisse : kilomètres, livres, kilos…' },
   { value: 'percent', label: 'Pourcentage', hint: 'Un avancement de 0 à 100 %. La cible est toujours 100.' },
   { value: 'check', label: 'Case', hint: 'Une seule fois : fait ou pas encore. Idéal pour un jalon.' },
 ];
@@ -49,6 +49,10 @@ export function ObjectiveDialog({ open, onClose, objective, projectId }: Props) 
 
   const hint = METRICS.find((m) => m.value === metric)?.hint ?? '';
   const project = state.projects.find((p) => p.id === (objective?.projectId ?? selectedProject));
+  const numericStart = Number(start);
+  const numericTarget = Number(target);
+  const descending =
+    metric === 'number' && Number.isFinite(numericStart) && Number.isFinite(numericTarget) && numericTarget < numericStart;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -206,6 +210,9 @@ export function ObjectiveDialog({ open, onClose, objective, projectId }: Props) 
                     onChange={(e) => setTarget(e.target.value)}
                     required
                   />
+                  {descending ? (
+                    <span className="field__hint">Objectif à la baisse : la cible est sous le départ.</span>
+                  ) : null}
                 </label>
                 <label className="field">
                   <span className="field__label">Unité</span>

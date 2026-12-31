@@ -6,6 +6,7 @@ import { useToast } from '../toast';
 import {
   STATUS_LABEL,
   deadlineLabel,
+  deltaIsProgress,
   fmt,
   fmtDate,
   fmtValue,
@@ -194,7 +195,7 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
                             : 'Rouvert'
                           : fmtValue(c.value, o.unit)}
                         {o.metric !== 'check' && c.delta !== 0 ? (
-                          <em className={c.delta > 0 ? 'delta delta--up' : 'delta delta--down'}>
+                          <em className={deltaIsProgress(c.delta, o) ? 'delta delta--up' : 'delta delta--down'}>
                             {c.delta > 0 ? '+' : '−'}
                             {fmt(Math.abs(c.delta))}
                           </em>
@@ -281,6 +282,8 @@ function CheckInForm({ objective: o }: { objective: Objective }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const isDone = objectiveProgress(o) >= 1;
+  // Objectif à la baisse : la valeur ne peut pas dépasser le point de départ.
+  const descending = o.metric === 'number' && o.target < o.start;
 
   useEffect(() => {
     setValue(o.metric === 'check' ? '' : String(o.current));
@@ -338,7 +341,8 @@ function CheckInForm({ objective: o }: { objective: Objective }) {
               className="input"
               type="number"
               step="any"
-              min={o.start}
+              min={descending ? undefined : o.start}
+              max={descending ? o.start : undefined}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               required

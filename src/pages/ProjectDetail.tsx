@@ -5,6 +5,7 @@ import { useToast } from '../toast';
 import type { Objective, ProjectStatus } from '../types';
 import {
   deadlineLabel,
+  deltaIsProgress,
   fmt,
   fmtDate,
   fmtValue,
@@ -267,7 +268,7 @@ export function ProjectDetail() {
                         : 'Rouvert'
                       : fmtValue(c.value, objective?.unit ?? '')}
                     {objective && objective.metric !== 'check' && c.delta !== 0 ? (
-                      <em className={c.delta > 0 ? 'delta delta--up' : 'delta delta--down'}>
+                      <em className={objective && deltaIsProgress(c.delta, objective) ? 'delta delta--up' : 'delta delta--down'}>
                         {c.delta > 0 ? '+' : '−'}
                         {fmt(Math.abs(c.delta))}
                       </em>
