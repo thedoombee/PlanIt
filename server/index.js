@@ -294,6 +294,36 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
   res.status(201).json(db);
 });
 
+/** Rejoue les check-ins restants : deltas, valeur actuelle et date de complétion. */
+function replayCheckins(db, objective) {
+  let running = objective.metric === 'check' ? 0 : objective.start;
+  let completedAt = null;
+  for (const c of db.checkins) {
+    if (c.objectiveId !== objective.id) continue;
+    c.delta = Math.round((c.value - running) * 100) / 100;
+    running = c.value;
+    if (progressOf({ ...objective, current: running }) >= 1) {
+      if (!completedAt) completedAt = c.date;
+    } else {
+      completedAt = null;
+    }
+  }
+  objective.current = running;
+  objective.completedAt = completedAt;
+}
+
+app.delete('/api/objectives/:id/checkins/:checkinId', (req, res) => {
+  const db = read();
+  const objective = db.objectives.find((o) => o.id === req.params.id);
+  if (!objective) return fail(res, 404, 'Objectif introuvable.');
+  const exists = db.checkins.some((c) => c.id === req.params.checkinId && c.objectiveId === objective.id);
+  if (!exists) return fail(res, 404, 'Check-in introuvable.');
+  db.checkins = db.checkins.filter((c) => c.id !== req.params.checkinId);
+  replayCheckins(db, objective);
+  write(db);
+  res.json(db);
+});
+
 /* ------------------------- Sauvegarde (export / import) --------------------- */
 
 function isIsoDate(value) {

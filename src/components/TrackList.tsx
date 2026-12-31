@@ -16,7 +16,7 @@ import {
   todayISO,
 } from '../lib';
 import { ProgressRing } from './ProgressRing';
-import { ArrowUpRight } from '../icons';
+import { ArrowUpRight, Close } from '../icons';
 
 interface ListProps {
   objectives: Objective[];
@@ -61,9 +61,11 @@ interface RowProps {
 }
 
 function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit }: RowProps) {
-  const { state, deleteObjective } = useApp();
+  const { state, deleteObjective, deleteCheckin } = useApp();
   const { push } = useToast();
   const [confirming, setConfirming] = useState(false);
+  const [confirmCheckin, setConfirmCheckin] = useState<string | null>(null);
+  const [deletingCheckin, setDeletingCheckin] = useState<string | null>(null);
   const project = state.projects.find((p) => p.id === o.projectId);
   const status = objectiveStatus(o);
   const prog = objectiveProgress(o);
@@ -72,8 +74,17 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
     .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
 
   useEffect(() => {
-    if (!expanded) setConfirming(false);
+    if (!expanded) {
+      setConfirming(false);
+      setConfirmCheckin(null);
+    }
   }, [expanded]);
+
+  useEffect(() => {
+    if (confirmCheckin && !state.checkins.some((c) => c.id === confirmCheckin)) {
+      setConfirmCheckin(null);
+    }
+  }, [state.checkins, confirmCheckin]);
 
   const meta =
     o.metric === 'check' ? (prog >= 1 ? 'Fait' : 'À faire') : `${fmtValue(o.current, o.unit)} / ${fmtValue(o.target, o.unit)}`;
@@ -84,6 +95,19 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
       push('Objectif supprimé avec son journal.');
     } catch (err) {
       push(err instanceof Error ? err.message : 'Suppression impossible.', 'error');
+    }
+  }
+
+  async function removeCheckin(checkinId: string) {
+    setDeletingCheckin(checkinId);
+    try {
+      await deleteCheckin(o.id, checkinId);
+      push('Check-in supprimé. Le suivi est recalculé.');
+      setConfirmCheckin(null);
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Suppression impossible.', 'error');
+    } finally {
+      setDeletingCheckin(null);
     }
   }
 
@@ -176,6 +200,37 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
                           </em>
                         ) : null}
                       </span>
+                      {confirmCheckin === c.id ? (
+                        <span className="history__confirm" role="group" aria-label={`Supprimer le check-in du ${fmtDate(c.date)}`}>
+                          <span>Supprimer ?</span>
+                          <button
+                            type="button"
+                            className="history__confirm-btn history__confirm-btn--danger"
+                            onClick={() => void removeCheckin(c.id)}
+                            disabled={deletingCheckin === c.id}
+                          >
+                            {deletingCheckin === c.id ? '…' : 'Oui'}
+                          </button>
+                          <button
+                            type="button"
+                            className="history__confirm-btn"
+                            onClick={() => setConfirmCheckin(null)}
+                            disabled={deletingCheckin === c.id}
+                          >
+                            Non
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="history__del"
+                          onClick={() => setConfirmCheckin(c.id)}
+                          aria-label={`Supprimer le check-in du ${fmtDate(c.date)}`}
+                          title="Supprimer ce check-in"
+                        >
+                          <Close width={12} height={12} />
+                        </button>
+                      )}
                       {c.note ? <span className="history__note">{c.note}</span> : null}
                     </li>
                   ))}

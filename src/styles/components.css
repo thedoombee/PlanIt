@@ -368,13 +368,54 @@
 }
 .history__item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.12rem 0.7rem;
   align-items: baseline;
   padding-bottom: 0.5rem;
   border-bottom: 1px solid rgba(243, 242, 238, 0.12);
   font-size: 0.84rem;
 }
+.history__del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin: -0.3rem -0.35rem -0.3rem 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(243, 242, 238, 0.55);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.history__del:hover {
+  background: rgba(243, 242, 238, 0.12);
+  color: #f3f2ee;
+}
+.history__confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  align-self: center;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  color: rgba(243, 242, 238, 0.72);
+}
+.history__confirm-btn {
+  padding: 0.15rem 0.1rem;
+  border: 0;
+  background: none;
+  color: #f3f2ee;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.history__confirm-btn--danger { color: #ffb3a7; }
+.history__confirm-btn:disabled { opacity: 0.5; cursor: default; }
 .history__date {
   font-family: var(--font-mono);
   font-size: 0.62rem;

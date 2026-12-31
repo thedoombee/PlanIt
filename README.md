@@ -42,7 +42,7 @@ La suite (`tests/api.test.mjs`, lancée par le lanceur intégré de Node, sans d
 - **Détail projet** (`/projets/:id`) : chiffres clés, objectifs, journal des derniers check-ins, suppression complète (objectifs et journal inclus) avec confirmation.
 - **Objectifs** (`/objectifs`) : tous les objectifs de l'année, filtres par projet et par statut (en cours, échéance proche, en retard, terminés).
 - **Rythme** (`/rythme`) : progression moyenne mois par mois, check-ins par mois, carte d'activité jour par jour, avancement par projet et journal récent.
-- **Suivi** : chaque objectif se mesure en nombre, en pourcentage ou en case à cocher. Un check-in enregistre une valeur, une date et une note ; l'historique et les écarts sont conservés. Un sélecteur d'année dans l'en-tête filtre les vues.
+- **Suivi** : chaque objectif se mesure en nombre, en pourcentage ou en case à cocher. Un check-in enregistre une valeur, une date et une note ; l'historique et les écarts sont conservés. Un check-in peut être supprimé depuis l'historique (avec confirmation) : la valeur actuelle de l'objectif, sa complétion et les écarts des check-ins suivants sont recalculés. Un sélecteur d'année dans l'en-tête filtre les vues.
 
 ## Données
 

@@ -328,6 +328,82 @@ test('check-ins : pourcentage borné à 100 et objectif « case »', async () =>
   assert.equal(res.data.objectives.find((o) => o.id === chk.id).completedAt, null);
 });
 
+test('suppression d’un check-in : deltas, valeur actuelle et complétion recalculés', async () => {
+  resetDb();
+  const created = await api('POST', '/projects/p_course/objectives', {
+    body: { title: 'Marche', metric: 'number', start: 0, target: 20, unit: 'km' },
+  });
+  const id = created.data.objectives.at(-1).id;
+  const add = (value, date) => api('POST', `/objectives/${id}/checkins`, { body: { value, date } });
+  const del = (checkinId) => api('DELETE', `/objectives/${id}/checkins/${checkinId}`);
+  const objective = (data) => data.objectives.find((o) => o.id === id);
+  const journal = (data) => data.checkins.filter((c) => c.objectiveId === id);
+
+  for (const [value, date] of [[8, '2026-03-01'], [15, '2026-04-01'], [20, '2026-05-01'], [5, '2026-06-01']]) {
+    assert.equal((await add(value, date)).status, 201);
+  }
+  let data = (await getState());
+  assert.deepEqual(journal(data).map((c) => c.delta), [8, 7, 5, -15]);
+  assert.equal(objective(data).current, 5);
+  assert.equal(objective(data).completedAt, null);
+
+  // Supprimer un check-in intermédiaire : les écarts suivants sont recalculés.
+  data = (await del(journal(data)[1].id)).data;
+  assert.deepEqual(journal(data).map((c) => c.value), [8, 20, 5]);
+  assert.deepEqual(journal(data).map((c) => c.delta), [8, 12, -15]);
+  assert.equal(objective(data).current, 5);
+  assert.equal(objective(data).completedAt, null);
+
+  // Supprimer la dernière baisse : l'objectif redevient terminé à la date où la cible a été atteinte.
+  data = (await del(journal(data)[2].id)).data;
+  assert.deepEqual(journal(data).map((c) => c.value), [8, 20]);
+  assert.deepEqual(journal(data).map((c) => c.delta), [8, 12]);
+  assert.equal(objective(data).current, 20);
+  assert.equal(objective(data).completedAt, '2026-05-01');
+
+  // Puis le check-in qui avait atteint la cible, puis le premier.
+  data = (await del(journal(data)[1].id)).data;
+  assert.deepEqual(journal(data).map((c) => [c.value, c.delta]), [[8, 8]]);
+  assert.equal(objective(data).current, 8);
+  assert.equal(objective(data).completedAt, null);
+  data = (await del(journal(data)[0].id)).data;
+  assert.equal(journal(data).length, 0);
+  assert.equal(objective(data).current, 0);
+  assert.equal(objective(data).completedAt, null);
+});
+
+test('suppression d’un check-in : objectif « case », erreurs et isolement', async () => {
+  resetDb();
+  const before = await getState();
+  const check = (await api('POST', '/projects/p_course/objectives', { body: { title: 'Jalon', metric: 'check' } })).data.objectives.at(-1);
+  const other = before.objectives[0];
+  const otherCheckin = before.checkins.find((c) => c.objectiveId === other.id);
+  const add = (value) => api('POST', `/objectives/${check.id}/checkins`, { body: { value } });
+
+  let data = (await add(1)).data;
+  assert.equal(data.objectives.find((o) => o.id === check.id).current, 1);
+  data = (await add(0)).data;
+  assert.equal(data.objectives.find((o) => o.id === check.id).current, 0);
+  assert.equal(data.objectives.find((o) => o.id === check.id).completedAt, null);
+  const done = data.checkins.at(-2);
+  const reopened = data.checkins.at(-1);
+
+  // On supprime le dernier check-in (réouverture) : l'objectif redevient tel qu'il était après le premier.
+  data = (await api('DELETE', `/objectives/${check.id}/checkins/${reopened.id}`)).data;
+  const objective = data.objectives.find((o) => o.id === check.id);
+  assert.equal(objective.current, 1);
+  assert.ok(objective.completedAt);
+  assert.deepEqual(data.checkins.filter((c) => c.objectiveId === check.id).map((c) => [c.id, c.value, c.delta]), [[done.id, 1, 1]]);
+
+  // Erreurs : objectif inconnu, check-in inconnu, check-in d'un autre objectif.
+  assert.equal((await api('DELETE', `/objectives/inconnu/checkins/${done.id}`)).status, 404);
+  assert.equal((await api('DELETE', `/objectives/${check.id}/checkins/inconnu`)).status, 404);
+  assert.equal((await api('DELETE', `/objectives/${check.id}/checkins/${otherCheckin.id}`)).status, 404);
+  const after = await getState();
+  assert.equal(after.checkins.length, before.checkins.length + 1);
+  assert.ok(after.checkins.some((c) => c.id === otherCheckin.id));
+});
+
 /* --------------------------- Sauvegarde (export/import) ---------------------- */
 
 test('export : en-tête de téléchargement et contenu complet', async () => {
