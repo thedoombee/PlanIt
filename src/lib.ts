@@ -265,6 +265,19 @@ export function artForProject(project: Project, index: number): string {
   return project.art || ['coil', 'disc', 'cubes', 'stairs', 'grid'][index % 5];
 }
 
+/** Minuscules sans accents, pour comparer une recherche. */
+export function normalizeText(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/** Vrai si chaque mot de la recherche apparaît dans le texte (accents et casse ignorés). */
+export function matchesQuery(haystack: string, query: string) {
+  const q = normalizeText(query).trim();
+  if (!q) return true;
+  const text = normalizeText(haystack);
+  return q.split(/\s+/).every((token) => text.includes(token));
+}
+
 export function plural(count: number, singular: string, pluralForm?: string) {
   return `${count} ${count > 1 ? pluralForm ?? `${singular}s` : singular}`;
 }

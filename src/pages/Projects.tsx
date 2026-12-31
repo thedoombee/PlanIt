@@ -4,8 +4,8 @@ import { useApp } from '../store';
 import type { ProjectStatus } from '../types';
 import { ArtDraw } from '../components/ArtDraw';
 import { ProjectDialog } from '../components/ProjectDialog';
-import { ArrowUpRight, Plus } from '../icons';
-import { objectiveStatus, projectStats } from '../lib';
+import { ArrowUpRight, Close, Plus } from '../icons';
+import { matchesQuery, objectiveStatus, projectStats } from '../lib';
 
 const FILTERS: { value: 'all' | ProjectStatus; label: string }[] = [
   { value: 'all', label: 'Tous' },
@@ -23,6 +23,7 @@ const STATUS_TAG: Record<ProjectStatus, string> = {
 export function Projects() {
   const { state } = useApp();
   const [filter, setFilter] = useState<'all' | ProjectStatus>('all');
+  const [query, setQuery] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const projects = useMemo(() => {
@@ -32,8 +33,18 @@ export function Projects() {
     );
   }, [state.projects]);
 
-  const visible = projects.filter((p) => filter === 'all' || p.status === filter);
-  const count = (status: ProjectStatus) => projects.filter((p) => p.status === status).length;
+  const searched = useMemo(
+    () => projects.filter((p) => matchesQuery(`${p.title} ${p.description} ${p.category} ${p.year}`, query)),
+    [projects, query],
+  );
+  const visible = searched.filter((p) => filter === 'all' || p.status === filter);
+  const count = (status: ProjectStatus) => searched.filter((p) => p.status === status).length;
+  const hasQuery = query.trim().length > 0;
+
+  function resetFilters() {
+    setFilter('all');
+    setQuery('');
+  }
 
   function openCreate() {
     setDialogOpen(true);
@@ -98,40 +109,74 @@ export function Projects() {
       </header>
 
       {projects.length > 0 ? (
-        <div className="chips" role="group" aria-label="Filtrer les projets par statut">
-          {FILTERS.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              className={`chip ${filter === f.value ? 'is-active' : ''}`}
-              aria-pressed={filter === f.value}
-              onClick={() => setFilter(f.value)}
-            >
-              {f.label}
-              <span className="chip__count">
-                {f.value === 'all' ? projects.length : count(f.value)}
-              </span>
-            </button>
-          ))}
+        <div className="filters">
+          <div className="filters__search">
+            <div className="search">
+              <input
+                className="search__input"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Rechercher un projet…"
+                aria-label="Rechercher un projet"
+                maxLength={80}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  className="search__clear"
+                  onClick={() => setQuery('')}
+                  aria-label="Effacer la recherche"
+                >
+                  <Close width={12} height={12} />
+                </button>
+              ) : null}
+            </div>
+            <p className="sr-only" role="status">
+              {visible.length} projet{visible.length > 1 ? 's' : ''} affiché{visible.length > 1 ? 's' : ''}
+            </p>
+          </div>
+          <div className="chips" role="group" aria-label="Filtrer les projets par statut">
+            {FILTERS.map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                className={`chip ${filter === f.value ? 'is-active' : ''}`}
+                aria-pressed={filter === f.value}
+                onClick={() => setFilter(f.value)}
+              >
+                {f.label}
+                <span className="chip__count">
+                  {f.value === 'all' ? searched.length : count(f.value)}
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
 
       {visible.length === 0 ? (
         <div className="empty">
           <p className="empty__title">
-            {projects.length === 0 ? 'Aucun projet pour le moment.' : 'Aucun projet dans ce filtre.'}
+            {projects.length === 0
+              ? 'Aucun projet pour le moment.'
+              : hasQuery && searched.length === 0
+                ? `Aucun projet pour « ${query.trim()} ».`
+                : 'Aucun projet dans ce filtre.'}
           </p>
           <p>
             {projects.length === 0
               ? "Un projet, c'est un cap pour l'année. Ajoute le premier, puis un objectif mesurable pour l'accompagner."
-              : 'Change de filtre pour revoir tes projets.'}
+              : hasQuery && searched.length === 0
+                ? 'Essaie un autre mot-clé, ou élargis le filtre de statut.'
+                : 'Change de filtre pour revoir tes projets.'}
           </p>
           {projects.length === 0 ? (
             <button type="button" className="btn" onClick={openCreate}>
               <Plus width={16} height={16} /> Créer mon premier projet
             </button>
           ) : (
-            <button type="button" className="btn btn--ghost" onClick={() => setFilter('all')}>
+            <button type="button" className="btn btn--ghost" onClick={resetFilters}>
               Voir tous les projets
             </button>
           )}

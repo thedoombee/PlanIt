@@ -38,9 +38,9 @@ La suite (`tests/api.test.mjs`, lancée par le lanceur intégré de Node, sans d
 ## Ce que l'app sait faire
 
 - **Revue** (`/`) : héros avec le projet et l'objectif à surveiller, bandes de projets à déplier, liste d'objectifs à cocher pour ouvrir le panneau de suivi, aperçu du rythme mensuel et collage éditorial de fin d'année.
-- **Projets** (`/projets`) : cartes illustrées par catégorie, filtres par statut, création et édition d'un projet (titre, description, catégorie, statut, année).
+- **Projets** (`/projets`) : cartes illustrées par catégorie, recherche (titre, description, catégorie, année), filtres par statut, création et édition d'un projet (titre, description, catégorie, statut, année).
 - **Détail projet** (`/projets/:id`) : chiffres clés, objectifs, journal des derniers check-ins, suppression complète (objectifs et journal inclus) avec confirmation.
-- **Objectifs** (`/objectifs`) : tous les objectifs de l'année, filtres par projet et par statut (en cours, échéance proche, en retard, terminés).
+- **Objectifs** (`/objectifs`) : tous les objectifs de l'année, recherche (titre, description, projet), filtres par projet et par statut (en cours, échéance proche, en retard, terminés). La recherche ignore les accents et la casse, et chaque mot doit correspondre.
 - **Rythme** (`/rythme`) : progression moyenne mois par mois, check-ins par mois, carte d'activité jour par jour, avancement par projet et journal récent.
 - **Suivi** : chaque objectif se mesure en nombre, en pourcentage ou en case à cocher. Un check-in enregistre une valeur, une date et une note ; l'historique et les écarts sont conservés. Un check-in peut être supprimé depuis l'historique (avec confirmation) : la valeur actuelle de l'objectif, sa complétion et les écarts des check-ins suivants sont recalculés. Un sélecteur d'année dans l'en-tête filtre les vues.
 

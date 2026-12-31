@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp, useYear } from '../store';
 import type { Objective, ObjStatus } from '../types';
-import { daysUntil, objectiveStatus } from '../lib';
+import { daysUntil, matchesQuery, objectiveStatus } from '../lib';
 import { TrackList } from '../components/TrackList';
 import { ObjectiveDialog } from '../components/ObjectiveDialog';
-import { ArrowUpRight, Plus } from '../icons';
+import { ArrowUpRight, Close, Plus } from '../icons';
 
 const STATUS_FILTERS: { value: 'all' | ObjStatus; label: string }[] = [
   { value: 'all', label: 'Tous' },
@@ -26,6 +26,7 @@ export function Objectives() {
   const { year } = useYear();
   const [projectFilter, setProjectFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | ObjStatus>('all');
+  const [query, setQuery] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Objective | null>(null);
 
@@ -40,16 +41,30 @@ export function Objectives() {
     return projectFilter === 'all' ? all : all.filter((o) => o.projectId === projectFilter);
   }, [state.objectives, projects, projectFilter]);
 
+  const searched = useMemo(() => {
+    const titles = new Map(projects.map((p) => [p.id, p.title]));
+    return scoped.filter((o) => matchesQuery(`${o.title} ${o.description} ${titles.get(o.projectId) ?? ''}`, query));
+  }, [scoped, projects, query]);
+
   const visible = useMemo(
     () =>
-      [...scoped]
+      [...searched]
         .filter((o) => statusFilter === 'all' || objectiveStatus(o) === statusFilter)
         .sort((a, b) => rank(a) - rank(b)),
-    [scoped, statusFilter],
+    [searched, statusFilter],
   );
 
   const countStatus = (status: 'all' | ObjStatus) =>
-    status === 'all' ? scoped.length : scoped.filter((o) => objectiveStatus(o) === status).length;
+    status === 'all' ? searched.length : searched.filter((o) => objectiveStatus(o) === status).length;
+
+  const hasQuery = query.trim().length > 0;
+  const searchEmpty = hasQuery && searched.length === 0;
+
+  function resetFilters() {
+    setProjectFilter('all');
+    setStatusFilter('all');
+    setQuery('');
+  }
 
   function openCreate() {
     setEditing(null);
@@ -88,6 +103,32 @@ export function Objectives() {
       ) : (
         <>
           <div className="filters">
+            <div className="filters__search">
+              <div className="search">
+                <input
+                  className="search__input"
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Rechercher un objectif…"
+                  aria-label="Rechercher un objectif"
+                  maxLength={80}
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    className="search__clear"
+                    onClick={() => setQuery('')}
+                    aria-label="Effacer la recherche"
+                  >
+                    <Close width={12} height={12} />
+                  </button>
+                ) : null}
+              </div>
+              <p className="sr-only" role="status">
+                {visible.length} objectif{visible.length > 1 ? 's' : ''} affiché{visible.length > 1 ? 's' : ''}
+              </p>
+            </div>
             <div className="chips" role="group" aria-label="Filtrer par projet">
               <button
                 type="button"
@@ -134,16 +175,15 @@ export function Objectives() {
             }}
             empty={
               <div className="empty">
-                <p className="empty__title">Aucun objectif dans ce filtre.</p>
-                <p>Change de filtre, ou ajoute un objectif à l'un de tes projets.</p>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setProjectFilter('all');
-                    setStatusFilter('all');
-                  }}
-                >
+                <p className="empty__title">
+                  {searchEmpty ? `Aucun objectif pour « ${query.trim()} ».` : 'Aucun objectif dans ce filtre.'}
+                </p>
+                <p>
+                  {searchEmpty
+                    ? 'Essaie un autre mot-clé, ou élargis les filtres.'
+                    : "Change de filtre, ou ajoute un objectif à l'un de tes projets."}
+                </p>
+                <button type="button" className="btn" onClick={resetFilters}>
                   Réinitialiser les filtres
                 </button>
               </div>
