@@ -308,6 +308,19 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Erreur interne du serveur.' });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`PlanIt API prête sur http://localhost:${PORT}`);
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(
+      [
+        `Le port ${PORT} est déjà utilisé : une autre instance de PlanIt tourne probablement déjà.`,
+        `Ferme-la puis relance « npm run dev ». Pour trouver le processus : netstat -ano | findstr :${PORT}`,
+      ].join('\n'),
+    );
+    process.exit(1);
+  }
+  throw err;
 });
