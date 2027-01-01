@@ -50,6 +50,14 @@ export function ProjectDetail() {
   }, [id]);
 
   const project = state.projects.find((p) => p.id === id);
+  const projectId = project?.id;
+  const projectYear = project?.year;
+
+  // Le détail d'un projet peut s'ouvrir depuis la liste toutes années : l'année de
+  // l'en-tête suit celle du projet (sans gêner un changement manuel ensuite).
+  useEffect(() => {
+    if (projectId && projectYear !== undefined) setYear(projectYear);
+  }, [projectId, projectYear, setYear]);
 
   const objectives = useMemo(
     () => state.objectives.filter((o) => o.projectId === id),
