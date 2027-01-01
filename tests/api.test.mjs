@@ -495,13 +495,19 @@ test('modification de la valeur et de la date d’un check-in : suivi recalculé
   assert.equal(res.status, 200);
   assert.equal(objective(res.data).completedAt, '2026-04-25');
 
-  // Changer la date d'un autre check-in ne touche pas la complétion.
+  // Changer la date d'un check-in devant les autres le replace chronologiquement :
+  // 12 le 15/02 (+12), 8 le 01/03 (-4), 20 le 25/04 (+12), sans toucher à la complétion.
   res = await patch(second.id, { date: '2026-02-15' });
   assert.equal(res.status, 200);
   assert.deepEqual(
     journal(res.data).map((c) => [c.id, c.date]),
     [[first.id, '2026-03-01'], [second.id, '2026-02-15'], [third.id, '2026-04-25']],
   );
+  assert.deepEqual(
+    journal(res.data).map((c) => [c.id, c.delta]),
+    [[first.id, -4], [second.id, 12], [third.id, 12]],
+  );
+  assert.equal(objective(res.data).current, 20);
   assert.equal(objective(res.data).completedAt, '2026-04-25');
 
   // Valeur invalide, sous le départ, date invalide, corps vide : refus sans rien modifier.
@@ -535,6 +541,102 @@ test('modification de la valeur et de la date d’un check-in : suivi recalculé
   const other = before.checkins.find((c) => c.objectiveId !== id);
   assert.equal((await api('PATCH', `/objectives/${id}/checkins/${other.id}`, { body: { value: 1 } })).status, 404);
   assert.equal((await getState()).checkins.find((c) => c.id === other.id).value, other.value);
+});
+
+test('journal chronologique : antidater un check-in recalcule les écarts suivants', async () => {
+  resetDb();
+  const created = await api('POST', '/projects/p_course/objectives', {
+    body: { title: 'Marche', metric: 'number', start: 0, target: 20, unit: 'km' },
+  });
+  const id = created.data.objectives.at(-1).id;
+  const add = (value, date, note) => api('POST', `/objectives/${id}/checkins`, { body: { value, date, note } });
+  const objective = (data) => data.objectives.find((o) => o.id === id);
+  const journal = (data) => data.checkins.filter((c) => c.objectiveId === id);
+  const byDate = (data) =>
+    [...journal(data)]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((c) => [c.date, c.value, c.delta]);
+
+  // Deux check-ins normaux : la cible est atteinte le 10 mai.
+  await add(10, '2026-04-10');
+  let res = await add(20, '2026-05-10');
+  assert.equal(res.status, 201);
+  assert.equal(objective(res.data).current, 20);
+  assert.equal(objective(res.data).completedAt, '2026-05-10');
+
+  // Un check-in antidaté (5 le 10 mars) s'insère au début : son écart part du départ,
+  // pas de la valeur 20 enregistrée juste avant, et les suivants sont recalculés.
+  res = await add(5, '2026-03-10', '  Sortie du matin  ');
+  assert.equal(res.status, 201);
+  const backdated = res.data.checkins.at(-1);
+  assert.equal(backdated.note, 'Sortie du matin');
+  assert.equal(backdated.delta, 5);
+  assert.deepEqual(byDate(res.data), [
+    ['2026-03-10', 5, 5],
+    ['2026-04-10', 10, 5],
+    ['2026-05-10', 20, 10],
+  ]);
+  // Un check-in plus ancien que tout le reste (0 le 1er février) ne casse rien.
+  res = await add(0, '2026-02-01');
+  assert.deepEqual(byDate(res.data), [
+    ['2026-02-01', 0, 0],
+    ['2026-03-10', 5, 5],
+    ['2026-04-10', 10, 5],
+    ['2026-05-10', 20, 10],
+  ]);
+  assert.equal(objective(res.data).current, 20);
+  assert.equal(objective(res.data).completedAt, '2026-05-10');
+
+  // Un check-in antidaté intercalé sous la cible modifie les écarts sans rouvrir l'objectif.
+  res = await add(3, '2026-04-20');
+  assert.deepEqual(byDate(res.data), [
+    ['2026-02-01', 0, 0],
+    ['2026-03-10', 5, 5],
+    ['2026-04-10', 10, 5],
+    ['2026-04-20', 3, -7],
+    ['2026-05-10', 20, 17],
+  ]);
+  assert.equal(objective(res.data).current, 20);
+  assert.equal(objective(res.data).completedAt, '2026-05-10');
+
+  // Un check-in plus récent que la cible la rouvre ; en le déplaçant avant la cible,
+  // le suivi se referme tout seul.
+  res = await add(5, '2026-06-01');
+  const latest = res.data.checkins.at(-1);
+  assert.equal(objective(res.data).current, 5);
+  assert.equal(objective(res.data).completedAt, null);
+  res = await api('PATCH', `/objectives/${id}/checkins/${latest.id}`, { body: { date: '2026-04-15' } });
+  assert.equal(res.status, 200);
+  assert.equal(objective(res.data).current, 20);
+  assert.equal(objective(res.data).completedAt, '2026-05-10');
+  assert.deepEqual(byDate(res.data), [
+    ['2026-02-01', 0, 0],
+    ['2026-03-10', 5, 5],
+    ['2026-04-10', 10, 5],
+    ['2026-04-15', 5, -5],
+    ['2026-04-20', 3, -2],
+    ['2026-05-10', 20, 17],
+  ]);
+
+  // Objectif « case » antidaté : la chronologie décide de l'état actuel.
+  const check = (await api('POST', '/projects/p_course/objectives', { body: { title: 'Jalon', metric: 'check' } })).data.objectives.at(-1);
+  const checkState = (data) => data.objectives.find((o) => o.id === check.id);
+  const addCheck = (value, date) => api('POST', `/objectives/${check.id}/checkins`, { body: { value, date } });
+  await addCheck(1, '2026-04-01');
+  res = await addCheck(0, '2026-05-01');
+  assert.equal(checkState(res.data).current, 0);
+  res = await addCheck(1, '2026-03-01');
+  assert.equal(checkState(res.data).current, 0);
+  assert.equal(checkState(res.data).completedAt, null);
+  const checkJournal = res.data.checkins.filter((c) => c.objectiveId === check.id);
+  const deltas = Object.fromEntries(checkJournal.map((c) => [c.date, c.delta]));
+  assert.deepEqual(deltas, { '2026-03-01': 1, '2026-04-01': 0, '2026-05-01': -1 });
+  // En supprimant la réouverture du 1er mai, le jalon redevient terminé dès le 1er mars.
+  const reopen = checkJournal.find((c) => c.date === '2026-05-01');
+  res = await api('DELETE', `/objectives/${check.id}/checkins/${reopen.id}`);
+  assert.equal(checkState(res.data).current, 1);
+  assert.equal(checkState(res.data).completedAt, '2026-03-01');
+  resetDb();
 });
 
 test('reconduction d’un projet : copie, objectifs remis au départ, échéances décalées, sans check-ins', async () => {

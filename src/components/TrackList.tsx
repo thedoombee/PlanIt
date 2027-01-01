@@ -453,7 +453,8 @@ function CheckInForm({ objective: o }: { objective: Objective }) {
     setBusy(true);
     setError('');
     try {
-      await addCheckin(o.id, { value: next, note: note.trim(), date: date || todayISO() });
+      const nextState = await addCheckin(o.id, { value: next, note: note.trim(), date: date || todayISO() });
+      const updated = nextState.objectives.find((item) => item.id === o.id);
       push(
         o.metric === 'check'
           ? next >= 1
@@ -463,6 +464,8 @@ function CheckInForm({ objective: o }: { objective: Objective }) {
       );
       setNote('');
       setDate(todayISO());
+      // Un check-in antidaté peut ne pas changer la valeur actuelle : on revient au total en cours.
+      setValue(o.metric === 'check' ? '' : String(updated?.current ?? next));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Check-in impossible.');
     } finally {
