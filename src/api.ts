@@ -44,6 +44,8 @@ export const api = {
   deleteObjective: (id: string) => request<AppState>(`/objectives/${id}`, { method: 'DELETE' }),
   addCheckin: (objectiveId: string, input: CheckInInput) =>
     request<AppState>(`/objectives/${objectiveId}/checkins`, send('POST', input)),
+  updateCheckin: (objectiveId: string, checkinId: string, input: { note: string }) =>
+    request<AppState>(`/objectives/${objectiveId}/checkins/${checkinId}`, send('PATCH', input)),
   deleteCheckin: (objectiveId: string, checkinId: string) =>
     request<AppState>(`/objectives/${objectiveId}/checkins/${checkinId}`, { method: 'DELETE' }),
   importData: (backup: unknown) => request<AppState>('/import', send('POST', backup)),
