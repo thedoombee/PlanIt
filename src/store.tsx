@@ -16,6 +16,7 @@ interface StoreValue {
   updateObjective: (id: string, input: Partial<ObjectiveInput>) => Promise<void>;
   deleteObjective: (id: string) => Promise<void>;
   addCheckin: (objectiveId: string, input: CheckInInput) => Promise<void>;
+  updateCheckinNote: (objectiveId: string, checkinId: string, note: string) => Promise<void>;
   deleteCheckin: (objectiveId: string, checkinId: string) => Promise<void>;
   importData: (backup: unknown) => Promise<void>;
 }
@@ -61,6 +62,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateObjective: (id, input) => run(() => api.updateObjective(id, input)),
       deleteObjective: (id) => run(() => api.deleteObjective(id)),
       addCheckin: (objectiveId, input) => run(() => api.addCheckin(objectiveId, input)),
+      updateCheckinNote: (objectiveId, checkinId, note) =>
+        run(() => api.updateCheckin(objectiveId, checkinId, { note })),
       deleteCheckin: (objectiveId, checkinId) => run(() => api.deleteCheckin(objectiveId, checkinId)),
       importData: (backup) => run(() => api.importData(backup)),
     };

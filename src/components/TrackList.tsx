@@ -17,7 +17,7 @@ import {
   todayISO,
 } from '../lib';
 import { ProgressRing } from './ProgressRing';
-import { ArrowUpRight, Close } from '../icons';
+import { ArrowUpRight, Close, Pencil } from '../icons';
 
 interface ListProps {
   objectives: Objective[];
@@ -62,11 +62,14 @@ interface RowProps {
 }
 
 function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit }: RowProps) {
-  const { state, deleteObjective, deleteCheckin } = useApp();
+  const { state, deleteObjective, deleteCheckin, updateCheckinNote } = useApp();
   const { push } = useToast();
   const [confirming, setConfirming] = useState(false);
   const [confirmCheckin, setConfirmCheckin] = useState<string | null>(null);
   const [deletingCheckin, setDeletingCheckin] = useState<string | null>(null);
+  const [editingCheckin, setEditingCheckin] = useState<string | null>(null);
+  const [draftNote, setDraftNote] = useState('');
+  const [savingNote, setSavingNote] = useState<string | null>(null);
   const project = state.projects.find((p) => p.id === o.projectId);
   const status = objectiveStatus(o);
   const prog = objectiveProgress(o);
@@ -78,6 +81,8 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
     if (!expanded) {
       setConfirming(false);
       setConfirmCheckin(null);
+      setEditingCheckin(null);
+      setDraftNote('');
     }
   }, [expanded]);
 
@@ -85,7 +90,11 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
     if (confirmCheckin && !state.checkins.some((c) => c.id === confirmCheckin)) {
       setConfirmCheckin(null);
     }
-  }, [state.checkins, confirmCheckin]);
+    if (editingCheckin && !state.checkins.some((c) => c.id === editingCheckin)) {
+      setEditingCheckin(null);
+      setDraftNote('');
+    }
+  }, [state.checkins, confirmCheckin, editingCheckin]);
 
   const meta =
     o.metric === 'check' ? (prog >= 1 ? 'Fait' : 'À faire') : `${fmtValue(o.current, o.unit)} / ${fmtValue(o.target, o.unit)}`;
@@ -96,6 +105,32 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
       push('Objectif supprimé avec son journal.');
     } catch (err) {
       push(err instanceof Error ? err.message : 'Suppression impossible.', 'error');
+    }
+  }
+
+  function startEditNote(checkinId: string, note: string) {
+    setConfirmCheckin(null);
+    setEditingCheckin(checkinId);
+    setDraftNote(note);
+  }
+
+  function cancelEditNote() {
+    setEditingCheckin(null);
+    setDraftNote('');
+  }
+
+  async function saveNote(e: FormEvent, checkinId: string) {
+    e.preventDefault();
+    setSavingNote(checkinId);
+    try {
+      const note = draftNote.trim();
+      await updateCheckinNote(o.id, checkinId, note);
+      push(note ? 'Note enregistrée.' : 'Note retirée.');
+      cancelEditNote();
+    } catch (err) {
+      push(err instanceof Error ? err.message : 'Enregistrement impossible.', 'error');
+    } finally {
+      setSavingNote(null);
     }
   }
 
@@ -222,17 +257,67 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
                           </button>
                         </span>
                       ) : (
-                        <button
-                          type="button"
-                          className="history__del"
-                          onClick={() => setConfirmCheckin(c.id)}
-                          aria-label={`Supprimer le check-in du ${fmtDate(c.date)}`}
-                          title="Supprimer ce check-in"
-                        >
-                          <Close width={12} height={12} />
-                        </button>
+                        <span className="history__actions">
+                          <button
+                            type="button"
+                            className="history__edit-btn"
+                            onClick={() => startEditNote(c.id, c.note)}
+                            aria-label={
+                              c.note
+                                ? `Modifier la note du check-in du ${fmtDate(c.date)}`
+                                : `Ajouter une note au check-in du ${fmtDate(c.date)}`
+                            }
+                            title={c.note ? 'Modifier la note' : 'Ajouter une note'}
+                            aria-expanded={editingCheckin === c.id}
+                          >
+                            <Pencil width={12} height={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="history__del"
+                            onClick={() => {
+                              setEditingCheckin(null);
+                              setConfirmCheckin(c.id);
+                            }}
+                            aria-label={`Supprimer le check-in du ${fmtDate(c.date)}`}
+                            title="Supprimer ce check-in"
+                          >
+                            <Close width={12} height={12} />
+                          </button>
+                        </span>
                       )}
-                      {c.note ? <span className="history__note">{c.note}</span> : null}
+                      {editingCheckin === c.id ? (
+                        <form className="history__edit" onSubmit={(e) => void saveNote(e, c.id)}>
+                          <input
+                            className="input"
+                            value={draftNote}
+                            onChange={(e) => setDraftNote(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelEditNote();
+                              }
+                            }}
+                            placeholder="Ce qui a marché, ce qui bloque…"
+                            aria-label={`Note du check-in du ${fmtDate(c.date)}`}
+                            maxLength={300}
+                            autoFocus
+                          />
+                          <button type="submit" className="btn btn--lime btn--sm" disabled={savingNote === c.id}>
+                            {savingNote === c.id ? '…' : 'Enregistrer'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            onClick={cancelEditNote}
+                            disabled={savingNote === c.id}
+                          >
+                            Annuler
+                          </button>
+                        </form>
+                      ) : c.note ? (
+                        <span className="history__note">{c.note}</span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>

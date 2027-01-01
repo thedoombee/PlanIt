@@ -404,6 +404,54 @@ test('suppression d’un check-in : objectif « case », erreurs et isolement', 
   assert.ok(after.checkins.some((c) => c.id === otherCheckin.id));
 });
 
+test('modification de la note d’un check-in : enregistrement, retrait et erreurs', async () => {
+  resetDb();
+  const before = await getState();
+  const objective = before.objectives.find((o) => o.metric !== 'check');
+  const checkin = before.checkins.find((c) => c.objectiveId === objective.id);
+  const patch = (objectiveId, checkinId, body) =>
+    api('PATCH', `/objectives/${objectiveId}/checkins/${checkinId}`, { body });
+
+  // Remplacer la note, avec espaces retirés ; rien d'autre ne bouge.
+  let res = await patch(objective.id, checkin.id, { note: '  Séance plus facile que prévu  ' });
+  assert.equal(res.status, 200);
+  let updated = res.data.checkins.find((c) => c.id === checkin.id);
+  assert.equal(updated.note, 'Séance plus facile que prévu');
+  assert.equal(updated.value, checkin.value);
+  assert.equal(updated.delta, checkin.delta);
+  assert.equal(updated.date, checkin.date);
+  assert.deepEqual(res.data.objectives, before.objectives);
+  assert.deepEqual(
+    res.data.checkins.filter((c) => c.id !== checkin.id),
+    before.checkins.filter((c) => c.id !== checkin.id),
+  );
+
+  // Ajouter une note à un check-in qui n'en avait pas, puis la retirer.
+  const withoutNote = res.data.checkins.find((c) => c.objectiveId === objective.id && c.id !== checkin.id && !c.note);
+  assert.ok(withoutNote);
+  res = await patch(objective.id, withoutNote.id, { note: 'Nouvelle note' });
+  assert.equal(res.data.checkins.find((c) => c.id === withoutNote.id).note, 'Nouvelle note');
+  res = await patch(objective.id, withoutNote.id, { note: '   ' });
+  assert.equal(res.data.checkins.find((c) => c.id === withoutNote.id).note, '');
+  res = await patch(objective.id, withoutNote.id, { note: null });
+  assert.equal(res.data.checkins.find((c) => c.id === withoutNote.id).note, '');
+
+  // Note trop longue : tronquée à 300 caractères, comme à l'import.
+  const long = 'a'.repeat(350);
+  res = await patch(objective.id, checkin.id, { note: long });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.checkins.find((c) => c.id === checkin.id).note.length, 300);
+
+  // Erreurs : note absente, type invalide, objectif ou check-in inconnu, check-in d'un autre objectif.
+  assert.equal((await patch(objective.id, checkin.id, {})).status, 400);
+  assert.equal((await patch(objective.id, checkin.id, { note: 42 })).status, 400);
+  assert.equal((await patch('inconnu', checkin.id, { note: 'x' })).status, 404);
+  assert.equal((await patch(objective.id, 'inconnu', { note: 'x' })).status, 404);
+  const otherCheckin = before.checkins.find((c) => c.objectiveId !== objective.id);
+  assert.equal((await patch(objective.id, otherCheckin.id, { note: 'x' })).status, 404);
+  assert.equal((await getState()).checkins.find((c) => c.id === otherCheckin.id).note, otherCheckin.note);
+});
+
 /* --------------------------- Sauvegarde (export/import) ---------------------- */
 
 test('objectif à la baisse : cible sous le départ, check-ins, suppression et import', async () => {

@@ -322,6 +322,20 @@ function replayCheckins(db, objective) {
   objective.completedAt = completedAt;
 }
 
+app.patch('/api/objectives/:id/checkins/:checkinId', (req, res) => {
+  const db = read();
+  const objective = db.objectives.find((o) => o.id === req.params.id);
+  if (!objective) return fail(res, 404, 'Objectif introuvable.');
+  const checkin = db.checkins.find((c) => c.id === req.params.checkinId && c.objectiveId === objective.id);
+  if (!checkin) return fail(res, 404, 'Check-in introuvable.');
+  const body = req.body ?? {};
+  if (body.note === undefined) return fail(res, 400, 'Indique la note à enregistrer.');
+  if (body.note !== null && typeof body.note !== 'string') return fail(res, 400, 'La note doit être un texte.');
+  checkin.note = text(body.note ?? '').slice(0, 300);
+  write(db);
+  res.json(db);
+});
+
 app.delete('/api/objectives/:id/checkins/:checkinId', (req, res) => {
   const db = read();
   const objective = db.objectives.find((o) => o.id === req.params.id);
