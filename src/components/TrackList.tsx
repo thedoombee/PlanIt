@@ -529,7 +529,7 @@ function CheckInForm({ objective: o }: { objective: Objective }) {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Ce qui a marché, ce qui bloque…"
-            maxLength={160}
+            maxLength={300}
           />
         </label>
       </div>
