@@ -174,10 +174,17 @@ export function monthlyProgress(
   const now = new Date();
   const isCurrentYear = year === now.getFullYear();
   const lastMonth = isCurrentYear ? now.getMonth() : year < now.getFullYear() ? 11 : -1;
+  // Un objectif ajouté après coup à une année passée (ou importé sans date d'origine)
+  // est compté dès janvier de cette année-là, sinon la courbe resterait à zéro.
+  const yearEnd = toISO(new Date(year, 11, 31, 12));
+  const createdAtForYear = (o: Objective) => {
+    const iso = o.createdAt.slice(0, 10);
+    return iso > yearEnd ? `${year}-01-01` : iso;
+  };
   const out: { month: number; value: number }[] = [];
   for (let m = 0; m <= lastMonth; m++) {
     const end = toISO(new Date(year, m + 1, 0, 12));
-    const active = objectives.filter((o) => o.createdAt.slice(0, 10) <= end);
+    const active = objectives.filter((o) => createdAtForYear(o) <= end);
     if (!active.length) {
       out.push({ month: m, value: 0 });
       continue;
