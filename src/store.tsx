@@ -11,6 +11,7 @@ interface StoreValue {
   reload: () => Promise<void>;
   createProject: (input: ProjectInput) => Promise<void>;
   updateProject: (id: string, input: Partial<ProjectInput>) => Promise<void>;
+  duplicateProject: (id: string, year: number) => Promise<AppState>;
   deleteProject: (id: string) => Promise<void>;
   createObjective: (projectId: string, input: ObjectiveInput) => Promise<void>;
   updateObjective: (id: string, input: Partial<ObjectiveInput>) => Promise<void>;
@@ -49,23 +50,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const next = await fn();
       setState(next);
       setError(null);
+      return next;
     };
+    const mutate = (fn: () => Promise<AppState>) => run(fn).then(() => undefined);
     return {
       state,
       loading,
       error,
       reload,
-      createProject: (input) => run(() => api.createProject(input)),
-      updateProject: (id, input) => run(() => api.updateProject(id, input)),
-      deleteProject: (id) => run(() => api.deleteProject(id)),
-      createObjective: (projectId, input) => run(() => api.createObjective(projectId, input)),
-      updateObjective: (id, input) => run(() => api.updateObjective(id, input)),
-      deleteObjective: (id) => run(() => api.deleteObjective(id)),
-      addCheckin: (objectiveId, input) => run(() => api.addCheckin(objectiveId, input)),
+      createProject: (input) => mutate(() => api.createProject(input)),
+      updateProject: (id, input) => mutate(() => api.updateProject(id, input)),
+      duplicateProject: (id, year) => run(() => api.duplicateProject(id, year)),
+      deleteProject: (id) => mutate(() => api.deleteProject(id)),
+      createObjective: (projectId, input) => mutate(() => api.createObjective(projectId, input)),
+      updateObjective: (id, input) => mutate(() => api.updateObjective(id, input)),
+      deleteObjective: (id) => mutate(() => api.deleteObjective(id)),
+      addCheckin: (objectiveId, input) => mutate(() => api.addCheckin(objectiveId, input)),
       updateCheckin: (objectiveId, checkinId, input) =>
-        run(() => api.updateCheckin(objectiveId, checkinId, input)),
-      deleteCheckin: (objectiveId, checkinId) => run(() => api.deleteCheckin(objectiveId, checkinId)),
-      importData: (backup) => run(() => api.importData(backup)),
+        mutate(() => api.updateCheckin(objectiveId, checkinId, input)),
+      deleteCheckin: (objectiveId, checkinId) => mutate(() => api.deleteCheckin(objectiveId, checkinId)),
+      importData: (backup) => mutate(() => api.importData(backup)),
     };
   }, [state, loading, error, reload]);
 

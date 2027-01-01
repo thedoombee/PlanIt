@@ -163,6 +163,14 @@ a.svc-card:hover .svc-card__art { opacity: 0.75; }
 }
 .panel-confirm p { margin-bottom: 0.7rem; font-size: 0.92rem; }
 .confirm__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.confirm__dup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem;
+}
+.confirm__dup .field { flex: 0 1 8.5rem; }
+.confirm__dup .confirm__actions { padding-bottom: 0.1rem; }
 
 .project-hero__card {
   display: flex;

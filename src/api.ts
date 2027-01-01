@@ -36,6 +36,8 @@ export const api = {
   createProject: (input: ProjectInput) => request<AppState>('/projects', send('POST', input)),
   updateProject: (id: string, input: Partial<ProjectInput>) =>
     request<AppState>(`/projects/${id}`, send('PATCH', input)),
+  duplicateProject: (id: string, year: number) =>
+    request<AppState>(`/projects/${id}/duplicate`, send('POST', { year })),
   deleteProject: (id: string) => request<AppState>(`/projects/${id}`, { method: 'DELETE' }),
   createObjective: (projectId: string, input: ObjectiveInput) =>
     request<AppState>(`/projects/${projectId}/objectives`, send('POST', input)),
