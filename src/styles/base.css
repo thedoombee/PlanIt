@@ -450,6 +450,34 @@ svg {
 .filters { display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 1.1rem; }
 .filters .chips { margin-bottom: 0; }
 .filters__search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.filters__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem 0.9rem; }
+.filters__toolbar .chips { flex: 1 1 auto; }
+.sort-pick { display: inline-flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+.sort-pick__label {
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: rgba(17, 17, 16, 0.62);
+}
+.sort-pick__wrap { position: relative; display: inline-flex; align-items: center; }
+.sort-pick select {
+  appearance: none;
+  padding: 0.48rem 1.75rem 0.48rem 0.85rem;
+  border: 1px solid rgba(17, 17, 16, 0.2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.sort-pick select:hover { border-color: var(--ink); }
+.sort-pick svg { position: absolute; right: 0.6rem; pointer-events: none; }
 .search { position: relative; width: min(100%, 380px); }
 .search__input {
   width: 100%;
