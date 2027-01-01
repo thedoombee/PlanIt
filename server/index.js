@@ -336,10 +336,6 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
 
   let date = text(body.date) || todayISO();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = todayISO();
-  const previous = objective.current;
-  const delta = Math.round((value - previous) * 100) / 100;
-  const reached = progressOf({ ...objective, current: value }) >= 1;
-  const wasReached = progressOf(objective) >= 1;
 
   const checkin = {
     id: uid('c'),
@@ -347,25 +343,37 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
     projectId: objective.projectId,
     date,
     value,
-    delta,
+    delta: 0,
     note: text(body.note),
     createdAt: new Date().toISOString(),
   };
   db.checkins.push(checkin);
-  objective.current = value;
-  if (reached) objective.completedAt = wasReached ? objective.completedAt || date : date;
-  else objective.completedAt = null;
+  // Le journal se lit par date : antidater un check-in le replace à sa place
+  // et recalcule les écarts, la valeur actuelle et la complétion.
+  replayCheckins(db, objective);
 
   write(db);
   res.status(201).json(db);
 });
 
-/** Rejoue les check-ins restants : deltas, valeur actuelle et date de complétion. */
+/**
+ * Rejoue les check-ins par date croissante (puis par ordre d'enregistrement) :
+ * deltas, valeur actuelle et date de complétion. C'est l'ordre inverse du journal affiché.
+ */
 function replayCheckins(db, objective) {
+  const ordered = db.checkins
+    .map((checkin, index) => ({ checkin, index }))
+    .filter(({ checkin }) => checkin.objectiveId === objective.id)
+    .sort(
+      (a, b) =>
+        a.checkin.date.localeCompare(b.checkin.date) ||
+        a.checkin.createdAt.localeCompare(b.checkin.createdAt) ||
+        a.index - b.index,
+    )
+    .map(({ checkin }) => checkin);
   let running = objective.metric === 'check' ? 0 : objective.start;
   let completedAt = null;
-  for (const c of db.checkins) {
-    if (c.objectiveId !== objective.id) continue;
+  for (const c of ordered) {
     c.delta = Math.round((c.value - running) * 100) / 100;
     running = c.value;
     if (progressOf({ ...objective, current: running }) >= 1) {
