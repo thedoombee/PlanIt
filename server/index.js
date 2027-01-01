@@ -26,6 +26,8 @@ const ART_BY_CATEGORY = {
 const ART_CYCLE = ['coil', 'disc', 'cubes', 'stairs', 'grid', 'stack'];
 const BACKUP_VERSION = 1;
 const IMPORT_LIMITS = { projects: 100, objectives: 500, checkins: 5000 };
+const YEAR_MIN = 2000;
+const YEAR_MAX = 2100;
 
 function ensureDb() {
   if (!fs.existsSync(DB_FILE)) {
@@ -80,6 +82,13 @@ function num(value, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** Année de projet valide (entier entre 2000 et 2100), ou null. */
+function parseYear(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const year = Number(value);
+  return Number.isInteger(year) && year >= YEAR_MIN && year <= YEAR_MAX ? year : null;
+}
+
 function fail(res, status, message) {
   return res.status(status).json({ error: message });
 }
@@ -102,7 +111,8 @@ app.post('/api/projects', (req, res) => {
   if (!title) return fail(res, 400, 'Donne un titre au projet.');
   const category = CATEGORIES.includes(body.category) ? body.category : 'Autre';
   const status = STATUSES.includes(body.status) ? body.status : 'active';
-  const year = Number.isInteger(Number(body.year)) ? Number(body.year) : new Date().getFullYear();
+  const year = body.year === undefined ? new Date().getFullYear() : parseYear(body.year);
+  if (year === null) return fail(res, 400, "L'année doit être comprise entre 2000 et 2100.");
   let art = ART_BY_CATEGORY[category] ?? 'coil';
   if (category === 'Autre') art = ART_CYCLE[db.projects.length % ART_CYCLE.length];
   const project = {
@@ -125,6 +135,10 @@ app.patch('/api/projects/:id', (req, res) => {
   const project = db.projects.find((p) => p.id === req.params.id);
   if (!project) return fail(res, 404, 'Projet introuvable.');
   const body = req.body ?? {};
+  const nextYear = body.year === undefined ? project.year : parseYear(body.year);
+  if (body.year !== undefined && nextYear === null) {
+    return fail(res, 400, "L'année doit être comprise entre 2000 et 2100.");
+  }
   if (body.title !== undefined) {
     const title = text(body.title);
     if (!title) return fail(res, 400, 'Donne un titre au projet.');
@@ -133,7 +147,7 @@ app.patch('/api/projects/:id', (req, res) => {
   if (body.description !== undefined) project.description = text(body.description);
   if (body.category !== undefined && CATEGORIES.includes(body.category)) project.category = body.category;
   if (body.status !== undefined && STATUSES.includes(body.status)) project.status = body.status;
-  if (body.year !== undefined && Number.isInteger(Number(body.year))) project.year = Number(body.year);
+  project.year = nextYear;
   write(db);
   res.json(db);
 });
@@ -169,8 +183,8 @@ app.post('/api/projects/:id/duplicate', (req, res) => {
   const source = db.projects.find((p) => p.id === req.params.id);
   if (!source) return fail(res, 404, 'Projet introuvable.');
   const body = req.body ?? {};
-  const targetYear = body.year === undefined ? source.year + 1 : Number(body.year);
-  if (!Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100) {
+  const targetYear = body.year === undefined ? source.year + 1 : parseYear(body.year);
+  if (!Number.isInteger(targetYear) || targetYear < YEAR_MIN || targetYear > YEAR_MAX) {
     return fail(res, 400, "L'année cible doit être comprise entre 2000 et 2100.");
   }
   const delta = targetYear - source.year;
@@ -224,8 +238,14 @@ function readObjectiveInput(body, db, existing = null) {
   if (!title) return { error: "Donne un titre à l'objectif." };
   const description = body.description !== undefined ? text(body.description) : base.description;
 
-  let deadline = body.deadline !== undefined ? text(body.deadline) : existing?.deadline ?? '';
-  if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) deadline = '';
+  let deadline = existing?.deadline ?? '';
+  if (body.deadline !== undefined) {
+    const candidate = text(body.deadline);
+    if (candidate && !isIsoDate(candidate)) {
+      return { error: "L'échéance est invalide (date AAAA-MM-JJ attendue)." };
+    }
+    deadline = candidate;
+  }
 
   if (metric === 'check') {
     return { value: { title, description, metric, unit: '', start: 0, target: 1, deadline } };
@@ -334,8 +354,9 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
     }
   }
 
-  let date = text(body.date) || todayISO();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = todayISO();
+  let date = text(body.date);
+  if (!date) date = todayISO();
+  else if (!isIsoDate(date)) return fail(res, 400, 'La date du check-in est invalide.');
 
   const checkin = {
     id: uid('c'),
@@ -456,7 +477,15 @@ app.delete('/api/objectives/:id/checkins/:checkinId', (req, res) => {
 /* ------------------------- Sauvegarde (export / import) --------------------- */
 
 function isIsoDate(value) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T12:00:00Z`));
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(`${value}T12:00:00Z`);
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() + 1 === month &&
+    date.getUTCDate() === day
+  );
 }
 
 function isoOr(value, fallback) {
@@ -491,14 +520,13 @@ function sanitizeBackup(body) {
     if (!title) return { error: "Un projet de la sauvegarde n'a pas de titre." };
     projectIds.add(id);
     const category = CATEGORIES.includes(raw.category) ? raw.category : 'Autre';
-    const y = Number(raw.year);
     projects.push({
       id,
       title: title.slice(0, 120),
       description: text(raw.description).slice(0, 600),
       category,
       status: STATUSES.includes(raw.status) ? raw.status : 'active',
-      year: Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : year,
+      year: parseYear(raw.year) ?? year,
       art: ART_CYCLE.includes(raw.art) ? raw.art : ART_BY_CATEGORY[category],
       createdAt: isoOr(raw.createdAt, today),
     });
