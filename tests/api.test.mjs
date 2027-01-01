@@ -201,7 +201,13 @@ test('création d’objectif : les trois types de suivi et les erreurs', async (
   assert.equal(pct.unit, '%');
   assert.equal(pct.current, 25);
 
-  const check = await post({ title: 'Dossier déposé', metric: 'check', start: 5, target: 9, unit: 'x', deadline: 'pas-une-date' });
+  for (const deadline of ['pas-une-date', '2026-02-31', '2026-13-01']) {
+    const invalid = await post({ title: 'Dossier déposé', metric: 'check', deadline });
+    assert.equal(invalid.status, 400, `échéance refusée : ${deadline}`);
+    assert.match(invalid.data.error, /échéance/i);
+  }
+
+  const check = await post({ title: 'Dossier déposé', metric: 'check', start: 5, target: 9, unit: 'x' });
   const chk = check.data.objectives.at(-1);
   assert.equal(chk.start, 0);
   assert.equal(chk.target, 1);
@@ -293,8 +299,15 @@ test('check-ins numériques : delta, complétion, réouverture et refus', async 
   assert.equal(current(res.data).current, 20);
   assert.equal(current(res.data).completedAt, TODAY);
 
-  // Redescendre sous la cible rouvre l'objectif.
-  res = await post({ value: 5, date: 'date-invalide' });
+  // Date fournie invalide : refusée sans rien modifier.
+  const beforeInvalid = await getState();
+  const invalidDate = await post({ value: 5, date: 'date-invalide' });
+  assert.equal(invalidDate.status, 400);
+  assert.match(invalidDate.data.error, /date/i);
+  assert.deepEqual(await getState(), beforeInvalid);
+
+  // Redescendre sous la cible rouvre l'objectif (date omise : aujourd'hui).
+  res = await post({ value: 5 });
   checkin = res.data.checkins.at(-1);
   assert.equal(checkin.delta, -15);
   assert.equal(checkin.date, TODAY);
@@ -636,6 +649,114 @@ test('journal chronologique : antidater un check-in recalcule les écarts suivan
   res = await api('DELETE', `/objectives/${check.id}/checkins/${reopen.id}`);
   assert.equal(checkState(res.data).current, 1);
   assert.equal(checkState(res.data).completedAt, '2026-03-01');
+  resetDb();
+});
+
+test('validation : dates réelles, échéances et années de projet', async () => {
+  resetDb();
+  const before = await getState();
+
+  // Années de projet : bornées à 2000–2100 à la création et à la modification.
+  for (const year of [1999, 2101, 2026.5, 'abc', null, '', true]) {
+    const res = await api('POST', '/projects', { body: { title: 'Bornes', year } });
+    assert.equal(res.status, 400, `année refusée à la création : ${JSON.stringify(year)}`);
+    assert.match(res.data.error, /année/i);
+  }
+  assert.deepEqual(await getState(), before);
+  const omitted = await api('POST', '/projects', { body: { title: 'Année courante' } });
+  assert.equal(omitted.status, 201);
+  const project = omitted.data.projects.at(-1);
+  assert.equal(project.year, Number(TODAY.slice(0, 4)));
+  for (const year of [1999, 2101, 2026.5, 'abc', null, '']) {
+    const res = await api('PATCH', `/projects/${project.id}`, { body: { title: 'Ne doit pas changer', year } });
+    assert.equal(res.status, 400, `année refusée à la modification : ${JSON.stringify(year)}`);
+    assert.match(res.data.error, /année/i);
+  }
+  const patched = await api('PATCH', `/projects/${project.id}`, { body: { year: 2030 } });
+  assert.equal(patched.status, 200);
+  assert.equal(patched.data.projects.find((p) => p.id === project.id).year, 2030);
+  assert.equal(patched.data.projects.find((p) => p.id === project.id).title, 'Année courante');
+
+  // Check-ins : une date fournie doit exister au calendrier (pas de report silencieux).
+  const objective = (await api('POST', `/projects/${project.id}/objectives`, { body: { title: 'Dates', metric: 'number', start: 0, target: 10 } })).data.objectives.at(-1);
+  const add = (body) => api('POST', `/objectives/${objective.id}/checkins`, { body });
+  const beforeDates = await getState();
+  for (const date of ['2026-02-31', '2026-02-29', '2026-04-31', '2025-02-29', '2026-13-01', '2026-00-10', '2026-01-00', 'date-invalide', '2026-1-01']) {
+    const res = await add({ value: 5, date });
+    assert.equal(res.status, 400, `date refusée : ${date}`);
+    assert.match(res.data.error, /date/i);
+  }
+  assert.deepEqual(await getState(), beforeDates);
+
+  // Année bissextile, date vide (aujourd'hui) : acceptées.
+  let res = await add({ value: 4, date: '2024-02-29' });
+  assert.equal(res.status, 201);
+  assert.equal(res.data.checkins.at(-1).date, '2024-02-29');
+  res = await add({ value: 6, date: '' });
+  assert.equal(res.status, 201);
+  const latest = res.data.checkins.at(-1);
+  assert.equal(latest.date, TODAY);
+  assert.equal(res.data.objectives.find((o) => o.id === objective.id).current, 6);
+
+  // Modification : mêmes règles strictes sur la date.
+  for (const date of ['2026-02-30', '2026-02-31', '2026-04-31', '2025-02-29', '2026-13-40', '']) {
+    const bad = await api('PATCH', `/objectives/${objective.id}/checkins/${latest.id}`, { body: { date } });
+    assert.equal(bad.status, 400, `date modifiée refusée : ${date}`);
+    assert.match(bad.data.error, /date/i);
+  }
+  res = await api('PATCH', `/objectives/${objective.id}/checkins/${latest.id}`, { body: { date: '2024-03-01' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.checkins.find((c) => c.id === latest.id).date, '2024-03-01');
+
+  // Échéances d'objectif : date réelle exigée, conservée si non fournie, effaçable avec ''.
+  const objPost = (body) => api('POST', `/projects/${project.id}/objectives`, { body: { title: 'Échéance', metric: 'check', ...body } });
+  for (const deadline of ['2026-02-31', '2026-04-31', '2025-02-29', '2026-13-01', 'pas-une-date']) {
+    const bad = await objPost({ deadline });
+    assert.equal(bad.status, 400, `échéance refusée : ${deadline}`);
+    assert.match(bad.data.error, /échéance/i);
+  }
+  const withDeadline = await objPost({ deadline: '2024-02-29' });
+  assert.equal(withDeadline.status, 201);
+  const deadlineObjective = withDeadline.data.objectives.at(-1);
+  assert.equal(deadlineObjective.deadline, '2024-02-29');
+  const badDeadline = await api('PATCH', `/objectives/${deadlineObjective.id}`, { body: { title: 'Modifié', deadline: '2026-02-31' } });
+  assert.equal(badDeadline.status, 400);
+  assert.match(badDeadline.data.error, /échéance/i);
+  const kept = await api('PATCH', `/objectives/${deadlineObjective.id}`, { body: { title: 'Modifié' } });
+  assert.equal(kept.status, 200);
+  const keptObjective = kept.data.objectives.find((o) => o.id === deadlineObjective.id);
+  assert.equal(keptObjective.deadline, '2024-02-29');
+  assert.equal(keptObjective.title, 'Modifié');
+  const cleared = await api('PATCH', `/objectives/${deadlineObjective.id}`, { body: { deadline: '' } });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.data.objectives.find((o) => o.id === deadlineObjective.id).deadline, '');
+
+  // Import : les dates impossibles retombent sur les valeurs par défaut, les dates réelles sont gardées.
+  const imported = await api('POST', '/import', {
+    body: {
+      projects: [{ id: 'p_bad', title: 'Import', year: 2027, createdAt: '2026-02-31' }],
+      objectives: [{ id: 'o_bad', projectId: 'p_bad', title: 'Obj', metric: 'check', deadline: '2026-04-31', createdAt: '2025-02-29', completedAt: '2026-02-31' }],
+      checkins: [{ id: 'c_bad', objectiveId: 'o_bad', value: 1, date: '2026-02-30' }],
+    },
+  });
+  assert.equal(imported.status, 200);
+  assert.equal(imported.data.projects[0].createdAt, TODAY);
+  assert.equal(imported.data.objectives[0].deadline, '');
+  assert.equal(imported.data.objectives[0].createdAt, TODAY);
+  assert.equal(imported.data.objectives[0].completedAt, null);
+  assert.equal(imported.data.checkins[0].date, TODAY);
+  const importedLeap = await api('POST', '/import', {
+    body: {
+      projects: [{ id: 'p_ok', title: 'Import bissextile', year: 2027, createdAt: '2024-02-29' }],
+      objectives: [{ id: 'o_ok', projectId: 'p_ok', title: 'Obj', metric: 'check', deadline: '2024-02-29', createdAt: '2024-02-29', completedAt: '2024-02-29' }],
+      checkins: [{ id: 'c_ok', objectiveId: 'o_ok', value: 1, date: '2024-02-29' }],
+    },
+  });
+  assert.equal(importedLeap.status, 200);
+  assert.equal(importedLeap.data.projects[0].createdAt, '2024-02-29');
+  assert.equal(importedLeap.data.objectives[0].deadline, '2024-02-29');
+  assert.equal(importedLeap.data.objectives[0].completedAt, '2024-02-29');
+  assert.equal(importedLeap.data.checkins[0].date, '2024-02-29');
   resetDb();
 });
 
