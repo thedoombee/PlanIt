@@ -329,9 +329,50 @@ app.patch('/api/objectives/:id/checkins/:checkinId', (req, res) => {
   const checkin = db.checkins.find((c) => c.id === req.params.checkinId && c.objectiveId === objective.id);
   if (!checkin) return fail(res, 404, 'Check-in introuvable.');
   const body = req.body ?? {};
-  if (body.note === undefined) return fail(res, 400, 'Indique la note à enregistrer.');
-  if (body.note !== null && typeof body.note !== 'string') return fail(res, 400, 'La note doit être un texte.');
-  checkin.note = text(body.note ?? '').slice(0, 300);
+  if (body.note === undefined && body.date === undefined && body.value === undefined) {
+    return fail(res, 400, 'Indique ce qui doit être modifié (note, date ou valeur).');
+  }
+
+  let note = checkin.note;
+  if (body.note !== undefined) {
+    if (body.note !== null && typeof body.note !== 'string') return fail(res, 400, 'La note doit être un texte.');
+    note = text(body.note ?? '').slice(0, 300);
+  }
+
+  let date = checkin.date;
+  if (body.date !== undefined) {
+    const candidate = text(body.date);
+    if (!isIsoDate(candidate)) return fail(res, 400, 'La date du check-in est invalide.');
+    date = candidate;
+  }
+
+  let value = checkin.value;
+  if (body.value !== undefined) {
+    if (objective.metric === 'check') {
+      value = body.value ? 1 : 0;
+    } else {
+      value = num(body.value, NaN);
+      if (!Number.isFinite(value)) return fail(res, 400, 'Entre une valeur numérique.');
+      if (objective.metric === 'percent') value = Math.min(100, Math.max(0, value));
+      const descending = objective.target < objective.start;
+      if (descending ? value > objective.start : value < objective.start) {
+        return fail(
+          res,
+          400,
+          descending
+            ? 'La valeur ne peut pas être supérieure au point de départ.'
+            : 'La valeur ne peut pas être inférieure au point de départ.',
+        );
+      }
+    }
+  }
+
+  const trackingChanged = value !== checkin.value || date !== checkin.date;
+  checkin.note = note;
+  checkin.date = date;
+  checkin.value = value;
+  // La valeur et la date peuvent changer les écarts, la valeur actuelle et la complétion.
+  if (trackingChanged) replayCheckins(db, objective);
   write(db);
   res.json(db);
 });
