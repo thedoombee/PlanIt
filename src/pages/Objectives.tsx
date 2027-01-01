@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp, useYear } from '../store';
 import type { Objective, ObjStatus } from '../types';
@@ -60,11 +60,20 @@ export function Objectives() {
     [state.projects, year],
   );
 
+  // Un filtre projet appartient à une année : s'il ne correspond à aucun projet
+  // de l'année affichée (changement d'année), on revient à « Tous les projets ».
+  const validProjectFilter = projectFilter === 'all' || projects.some((p) => p.id === projectFilter);
+  const activeProjectFilter = validProjectFilter ? projectFilter : 'all';
+
+  useEffect(() => {
+    if (!validProjectFilter) setProjectFilter('all');
+  }, [validProjectFilter]);
+
   const scoped = useMemo(() => {
     const ids = new Set(projects.map((p) => p.id));
     const all = state.objectives.filter((o) => ids.has(o.projectId));
-    return projectFilter === 'all' ? all : all.filter((o) => o.projectId === projectFilter);
-  }, [state.objectives, projects, projectFilter]);
+    return activeProjectFilter === 'all' ? all : all.filter((o) => o.projectId === activeProjectFilter);
+  }, [state.objectives, projects, activeProjectFilter]);
 
   const searched = useMemo(() => {
     const titles = new Map(projects.map((p) => [p.id, p.title]));
@@ -158,8 +167,8 @@ export function Objectives() {
             <div className="chips" role="group" aria-label="Filtrer par projet">
               <button
                 type="button"
-                className={`chip ${projectFilter === 'all' ? 'is-active' : ''}`}
-                aria-pressed={projectFilter === 'all'}
+                className={`chip ${activeProjectFilter === 'all' ? 'is-active' : ''}`}
+                aria-pressed={activeProjectFilter === 'all'}
                 onClick={() => setProjectFilter('all')}
               >
                 Tous les projets
@@ -168,8 +177,8 @@ export function Objectives() {
                 <button
                   key={p.id}
                   type="button"
-                  className={`chip ${projectFilter === p.id ? 'is-active' : ''}`}
-                  aria-pressed={projectFilter === p.id}
+                  className={`chip ${activeProjectFilter === p.id ? 'is-active' : ''}`}
+                  aria-pressed={activeProjectFilter === p.id}
                   onClick={() => setProjectFilter(p.id)}
                 >
                   {p.title}
@@ -246,7 +255,7 @@ export function Objectives() {
           setEditing(null);
         }}
         objective={editing}
-        projectId={projectFilter !== 'all' ? projectFilter : undefined}
+        projectId={activeProjectFilter !== 'all' ? activeProjectFilter : projects[0]?.id}
       />
     </>
   );
