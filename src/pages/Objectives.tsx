@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp, useYear } from '../store';
 import type { Objective, ObjStatus } from '../types';
-import { daysUntil, matchesQuery, objectiveStatus } from '../lib';
+import { daysUntil, matchesQuery, objectiveProgress, objectiveStatus } from '../lib';
 import { TrackList } from '../components/TrackList';
 import { ObjectiveDialog } from '../components/ObjectiveDialog';
-import { ArrowUpRight, Close, Plus } from '../icons';
+import { ArrowDown, ArrowUpRight, Close, Plus } from '../icons';
 
 const STATUS_FILTERS: { value: 'all' | ObjStatus; label: string }[] = [
   { value: 'all', label: 'Tous' },
@@ -15,10 +15,34 @@ const STATUS_FILTERS: { value: 'all' | ObjStatus; label: string }[] = [
   { value: 'done', label: 'Terminés' },
 ];
 
+const SORTS = [
+  { value: 'priority', label: 'Priorité' },
+  { value: 'deadline', label: 'Échéance' },
+  { value: 'progress', label: 'Progression' },
+  { value: 'title', label: 'A → Z' },
+] as const;
+
+type SortKey = (typeof SORTS)[number]['value'];
+
 function rank(o: Objective) {
   const s = objectiveStatus(o);
   const order: Record<ObjStatus, number> = { late: 0, soon: 1, active: 2, done: 3 };
   return order[s] * 100000 + (daysUntil(o.deadline) ?? 99999);
+}
+
+function compare(sort: SortKey) {
+  if (sort === 'deadline') {
+    return (a: Objective, b: Objective) =>
+      (a.deadline || '9999-12-31').localeCompare(b.deadline || '9999-12-31') || rank(a) - rank(b);
+  }
+  if (sort === 'progress') {
+    return (a: Objective, b: Objective) => objectiveProgress(b) - objectiveProgress(a) || rank(a) - rank(b);
+  }
+  if (sort === 'title') {
+    return (a: Objective, b: Objective) =>
+      a.title.localeCompare(b.title, 'fr', { sensitivity: 'base' }) || rank(a) - rank(b);
+  }
+  return (a: Objective, b: Objective) => rank(a) - rank(b);
 }
 
 export function Objectives() {
@@ -26,6 +50,7 @@ export function Objectives() {
   const { year } = useYear();
   const [projectFilter, setProjectFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | ObjStatus>('all');
+  const [sort, setSort] = useState<SortKey>('priority');
   const [query, setQuery] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Objective | null>(null);
@@ -50,8 +75,8 @@ export function Objectives() {
     () =>
       [...searched]
         .filter((o) => statusFilter === 'all' || objectiveStatus(o) === statusFilter)
-        .sort((a, b) => rank(a) - rank(b)),
-    [searched, statusFilter],
+        .sort(compare(sort)),
+    [searched, statusFilter, sort],
   );
 
   const countStatus = (status: 'all' | ObjStatus) =>
@@ -63,6 +88,7 @@ export function Objectives() {
   function resetFilters() {
     setProjectFilter('all');
     setStatusFilter('all');
+    setSort('priority');
     setQuery('');
   }
 
@@ -150,19 +176,40 @@ export function Objectives() {
                 </button>
               ))}
             </div>
-            <div className="chips" role="group" aria-label="Filtrer par statut">
-              {STATUS_FILTERS.map((f) => (
-                <button
-                  key={f.value}
-                  type="button"
-                  className={`chip chip--status ${statusFilter === f.value ? 'is-active' : ''}`}
-                  aria-pressed={statusFilter === f.value}
-                  onClick={() => setStatusFilter(f.value)}
-                >
-                  {f.label}
-                  <span className="chip__count">{countStatus(f.value)}</span>
-                </button>
-              ))}
+            <div className="filters__toolbar">
+              <div className="chips" role="group" aria-label="Filtrer par statut">
+                {STATUS_FILTERS.map((f) => (
+                  <button
+                    key={f.value}
+                    type="button"
+                    className={`chip chip--status ${statusFilter === f.value ? 'is-active' : ''}`}
+                    aria-pressed={statusFilter === f.value}
+                    onClick={() => setStatusFilter(f.value)}
+                  >
+                    {f.label}
+                    <span className="chip__count">{countStatus(f.value)}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="sort-pick">
+                <span className="sort-pick__label" aria-hidden="true">
+                  Trier
+                </span>
+                <span className="sort-pick__wrap">
+                  <select
+                    value={sort}
+                    onChange={(e) => setSort(e.target.value as SortKey)}
+                    aria-label="Trier les objectifs"
+                  >
+                    {SORTS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ArrowDown width={14} height={14} aria-hidden="true" />
+                </span>
+              </label>
             </div>
           </div>
 
