@@ -24,7 +24,7 @@ export function ProjectDialog({ open, onClose, project }: Props) {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('Santé');
   const [status, setStatus] = useState<ProjectStatus>('active');
-  const [projectYear, setProjectYear] = useState(year);
+  const [projectYear, setProjectYear] = useState(String(year));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -34,7 +34,7 @@ export function ProjectDialog({ open, onClose, project }: Props) {
     setDescription(project?.description ?? '');
     setCategory(project?.category ?? 'Autre');
     setStatus(project?.status ?? 'active');
-    setProjectYear(project?.year ?? year);
+    setProjectYear(String(project?.year ?? year));
     setError('');
     setBusy(false);
   }, [open, project, year]);
@@ -45,6 +45,11 @@ export function ProjectDialog({ open, onClose, project }: Props) {
       setError('Donne un titre au projet.');
       return;
     }
+    const nextYear = Number(projectYear);
+    if (projectYear.trim() === '' || !Number.isInteger(nextYear) || nextYear < 2000 || nextYear > 2100) {
+      setError('Choisis une année entre 2000 et 2100.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -53,7 +58,7 @@ export function ProjectDialog({ open, onClose, project }: Props) {
         description: description.trim(),
         category,
         status,
-        year: Number(projectYear) || year,
+        year: nextYear,
       };
       if (project) {
         await updateProject(project.id, payload);
@@ -81,7 +86,7 @@ export function ProjectDialog({ open, onClose, project }: Props) {
           : 'Un projet regroupe les objectifs qui vont dans la même direction.'
       }
     >
-      <form className="form" onSubmit={onSubmit}>
+      <form className="form" onSubmit={onSubmit} noValidate>
         <label className="field">
           <span className="field__label">Titre du projet</span>
           <input
@@ -136,10 +141,12 @@ export function ProjectDialog({ open, onClose, project }: Props) {
             <input
               className="input"
               type="number"
-              min={2020}
+              min={2000}
               max={2100}
+              step={1}
+              required
               value={projectYear}
-              onChange={(e) => setProjectYear(Number(e.target.value))}
+              onChange={(e) => setProjectYear(e.target.value)}
             />
           </label>
         </div>
