@@ -537,6 +537,88 @@ test('modification de la valeur et de la date d’un check-in : suivi recalculé
   assert.equal((await getState()).checkins.find((c) => c.id === other.id).value, other.value);
 });
 
+test('reconduction d’un projet : copie, objectifs remis au départ, échéances décalées, sans check-ins', async () => {
+  resetDb();
+  const before = await getState();
+  const source = before.projects.find((p) => p.id === 'p_course');
+  const sourceObjectives = before.objectives.filter((o) => o.projectId === source.id);
+  const sourceCheckinCount = before.checkins.filter((c) => c.projectId === source.id).length;
+  assert.ok(sourceObjectives.length >= 3 && sourceCheckinCount > 0);
+
+  // Reconduction par défaut : année suivante.
+  let res = await api('POST', `/projects/${source.id}/duplicate`);
+  assert.equal(res.status, 201);
+  const copy = res.data.projects.at(-1);
+  assert.notEqual(copy.id, source.id);
+  assert.equal(copy.title, source.title);
+  assert.equal(copy.description, source.description);
+  assert.equal(copy.category, source.category);
+  assert.equal(copy.art, source.art);
+  assert.equal(copy.status, 'active');
+  assert.equal(copy.year, source.year + 1);
+  assert.equal(copy.createdAt, TODAY);
+  assert.equal(res.data.projects.length, before.projects.length + 1);
+
+  const copied = res.data.objectives.filter((o) => o.projectId === copy.id);
+  assert.equal(copied.length, sourceObjectives.length);
+  for (const original of sourceObjectives) {
+    const clone = copied.find((o) => o.title === original.title);
+    assert.ok(clone, `objectif copié : ${original.title}`);
+    assert.notEqual(clone.id, original.id);
+    assert.equal(clone.description, original.description);
+    assert.equal(clone.metric, original.metric);
+    assert.equal(clone.unit, original.unit);
+    assert.equal(clone.start, original.start);
+    assert.equal(clone.target, original.target);
+    assert.equal(clone.current, original.metric === 'check' ? 0 : original.start);
+    assert.equal(clone.completedAt, null);
+    assert.equal(clone.createdAt, TODAY);
+    assert.equal(clone.deadline, original.deadline ? `${Number(original.deadline.slice(0, 4)) + 1}${original.deadline.slice(4)}` : '');
+  }
+  // Aucun check-in copié, et l'original reste intact.
+  const cloneIds = new Set(copied.map((o) => o.id));
+  assert.equal(res.data.checkins.filter((c) => cloneIds.has(c.objectiveId)).length, 0);
+  assert.deepEqual(res.data.checkins, before.checkins);
+  assert.deepEqual(res.data.projects.slice(0, -1), before.projects);
+  assert.deepEqual(res.data.objectives.filter((o) => !cloneIds.has(o.id)), before.objectives);
+
+  // Année cible explicite : les échéances sont décalées d'autant.
+  const livres = before.projects.find((p) => p.id === 'p_livres');
+  const livreObjective = before.objectives.find((o) => o.projectId === livres.id && o.deadline);
+  res = await api('POST', `/projects/${livres.id}/duplicate`, { body: { year: YEAR + 3 } });
+  assert.equal(res.status, 201);
+  const copy3 = res.data.projects.at(-1);
+  assert.equal(copy3.year, YEAR + 3);
+  const cloneLivre = res.data.objectives.find((o) => o.projectId === copy3.id && o.title === livreObjective.title);
+  assert.equal(cloneLivre.deadline, `${Number(livreObjective.deadline.slice(0, 4)) + 3}${livreObjective.deadline.slice(4)}`);
+  // Le 29 février devient le 28 février vers une année non bissextile.
+  const leap = (await api('POST', '/projects', { body: { title: 'Année bissextile', year: 2028 } })).data.projects.at(-1);
+  const leapDeadline = (await api('POST', `/projects/${leap.id}/objectives`, { body: { title: 'Échéance', metric: 'check', deadline: '2028-02-29' } })).data.objectives.at(-1);
+  res = await api('POST', `/projects/${leap.id}/duplicate`, { body: { year: 2029 } });
+  assert.equal(res.status, 201);
+  assert.equal(res.data.objectives.find((o) => o.title === 'Échéance' && o.projectId === res.data.projects.at(-1).id).deadline, '2029-02-28');
+  assert.equal(leapDeadline.deadline, '2028-02-29');
+
+  // Projet sans objectif : copie simple.
+  const bare = (await api('POST', '/projects', { body: { title: 'Projet vide', year: YEAR } })).data.projects.at(-1);
+  res = await api('POST', `/projects/${bare.id}/duplicate`, { body: { year: YEAR + 2 } });
+  assert.equal(res.status, 201);
+  const bareCopy = res.data.projects.at(-1);
+  assert.equal(bareCopy.title, 'Projet vide');
+  assert.equal(bareCopy.year, YEAR + 2);
+  assert.equal(res.data.objectives.filter((o) => o.projectId === bareCopy.id).length, 0);
+
+  // Erreurs : projet inconnu, années invalides — sans rien modifier.
+  const snapshot = await getState();
+  assert.equal((await api('POST', '/projects/inconnu/duplicate', { body: { year: YEAR + 1 } })).status, 404);
+  for (const year of ['abc', 1999, 2101, 2026.5, null, '']) {
+    const bad = await api('POST', `/projects/${source.id}/duplicate`, { body: { year } });
+    assert.equal(bad.status, 400, `année refusée : ${JSON.stringify(year)}`);
+    assert.match(bad.data.error, /année/i);
+  }
+  assert.deepEqual(await getState(), snapshot);
+});
+
 /* --------------------------- Sauvegarde (export/import) ---------------------- */
 
 test('objectif à la baisse : cible sous le départ, check-ins, suppression et import', async () => {

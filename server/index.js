@@ -150,6 +150,62 @@ app.delete('/api/projects/:id', (req, res) => {
   res.json(db);
 });
 
+/** Décale une échéance AAAA-MM-JJ de `delta` années (29 février → 28 février si besoin). */
+function shiftDeadlineYear(iso, delta) {
+  if (!isIsoDate(iso) || !delta) return iso;
+  const [y, m, d] = iso.split('-').map(Number);
+  const ny = y + delta;
+  if (ny < 2000 || ny > 2100) return iso;
+  if (m === 2 && d === 29 && !(ny % 4 === 0 && (ny % 100 !== 0 || ny % 400 === 0))) {
+    return `${ny}-02-28`;
+  }
+  return `${String(ny).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+// Reconduire un projet : copie le projet et ses objectifs pour une autre année,
+// objectifs remis au point de départ et sans les check-ins.
+app.post('/api/projects/:id/duplicate', (req, res) => {
+  const db = read();
+  const source = db.projects.find((p) => p.id === req.params.id);
+  if (!source) return fail(res, 404, 'Projet introuvable.');
+  const body = req.body ?? {};
+  const targetYear = body.year === undefined ? source.year + 1 : Number(body.year);
+  if (!Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100) {
+    return fail(res, 400, "L'année cible doit être comprise entre 2000 et 2100.");
+  }
+  const delta = targetYear - source.year;
+  const project = {
+    id: uid('p'),
+    title: source.title,
+    description: source.description,
+    category: source.category,
+    status: 'active',
+    year: targetYear,
+    art: source.art,
+    createdAt: todayISO(),
+  };
+  const objectives = db.objectives
+    .filter((o) => o.projectId === source.id)
+    .map((o) => ({
+      id: uid('o'),
+      projectId: project.id,
+      title: o.title,
+      description: o.description,
+      metric: o.metric,
+      unit: o.unit,
+      start: o.start,
+      target: o.target,
+      deadline: shiftDeadlineYear(o.deadline, delta),
+      current: o.metric === 'check' ? 0 : o.start,
+      createdAt: todayISO(),
+      completedAt: null,
+    }));
+  db.projects.push(project);
+  db.objectives.push(...objectives);
+  write(db);
+  res.status(201).json(db);
+});
+
 /* --------------------------------- Objectifs -------------------------------- */
 
 function readObjectiveInput(body, db, existing = null) {
