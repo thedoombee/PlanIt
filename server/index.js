@@ -365,7 +365,7 @@ app.post('/api/objectives/:id/checkins', (req, res) => {
     date,
     value,
     delta: 0,
-    note: text(body.note),
+    note: text(body.note).slice(0, 300),
     createdAt: new Date().toISOString(),
   };
   db.checkins.push(checkin);

@@ -455,6 +455,13 @@ test('modification de la note d’un check-in : enregistrement, retrait et erreu
   assert.equal(res.status, 200);
   assert.equal(res.data.checkins.find((c) => c.id === checkin.id).note.length, 300);
 
+  // À la création aussi, la note est limitée à 300 caractères.
+  const withLongNote = await api('POST', `/objectives/${objective.id}/checkins`, {
+    body: { value: objective.start, date: checkin.date, note: long },
+  });
+  assert.equal(withLongNote.status, 201);
+  assert.equal(withLongNote.data.checkins.at(-1).note.length, 300);
+
   // Erreurs : note absente, type invalide, objectif ou check-in inconnu, check-in d'un autre objectif.
   assert.equal((await patch(objective.id, checkin.id, {})).status, 400);
   assert.equal((await patch(objective.id, checkin.id, { note: 42 })).status, 400);
