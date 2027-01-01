@@ -9,6 +9,8 @@ interface Props {
   onClose: () => void;
   objective?: Objective | null;
   projectId?: string;
+  /** Année dont les projets sont proposés (un objectif se rattache à un projet de l'année affichée). */
+  year: number;
 }
 
 const METRICS: { value: Metric; label: string; hint: string }[] = [
@@ -19,7 +21,7 @@ const METRICS: { value: Metric; label: string; hint: string }[] = [
 
 const UNIT_SUGGESTIONS = ['km', 'livres', 'pages', 'heures', 'séances', 'prospects', 'clients', '€', 'mots'];
 
-export function ObjectiveDialog({ open, onClose, objective, projectId }: Props) {
+export function ObjectiveDialog({ open, onClose, objective, projectId, year }: Props) {
   const { state, createObjective, updateObjective } = useApp();
   const { push } = useToast();
   const [title, setTitle] = useState('');
@@ -42,11 +44,15 @@ export function ObjectiveDialog({ open, onClose, objective, projectId }: Props) 
     setStart(String(objective?.start ?? 0));
     setTarget(String(objective?.target ?? 100));
     setDeadline(objective?.deadline ?? '');
-    setSelectedProject(objective?.projectId ?? projectId ?? state.projects[0]?.id ?? '');
+    const yearProjects = state.projects.filter((p) => p.year === year);
+    const preferred =
+      projectId && yearProjects.some((p) => p.id === projectId) ? projectId : yearProjects[0]?.id;
+    setSelectedProject(objective?.projectId ?? preferred ?? '');
     setError('');
     setBusy(false);
-  }, [open, objective, projectId, state.projects]);
+  }, [open, objective, projectId, state.projects, year]);
 
+  const yearProjects = state.projects.filter((p) => p.year === year);
   const hint = METRICS.find((m) => m.value === metric)?.hint ?? '';
   const project = state.projects.find((p) => p.id === (objective?.projectId ?? selectedProject));
   const numericStart = Number(start);
@@ -153,7 +159,7 @@ export function ObjectiveDialog({ open, onClose, objective, projectId }: Props) 
               value={selectedProject}
               onChange={(e) => setSelectedProject(e.target.value)}
             >
-              {state.projects.map((p) => (
+              {yearProjects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.title}
                 </option>

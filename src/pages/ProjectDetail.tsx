@@ -409,6 +409,7 @@ export function ProjectDetail() {
         }}
         objective={editingObjective}
         projectId={project.id}
+        year={project.year}
       />
     </>
   );

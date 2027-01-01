@@ -214,6 +214,7 @@ export function Dashboard() {
         onClose={() => setObjOpen(false)}
         objective={editing}
         projectId={editing?.projectId}
+        year={year}
       />
     </>
   );

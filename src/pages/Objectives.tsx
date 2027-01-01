@@ -117,7 +117,7 @@ export function Objectives() {
             bouclé. Ouvre une ligne pour faire un check-in.
           </p>
         </div>
-        {state.projects.length ? (
+        {projects.length ? (
           <button type="button" className="btn" onClick={openCreate}>
             <Plus width={16} height={16} /> Nouvel objectif
           </button>
@@ -256,6 +256,7 @@ export function Objectives() {
         }}
         objective={editing}
         projectId={activeProjectFilter !== 'all' ? activeProjectFilter : projects[0]?.id}
+        year={year}
       />
     </>
   );
