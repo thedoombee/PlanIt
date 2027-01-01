@@ -452,6 +452,91 @@ test('modification de la note d’un check-in : enregistrement, retrait et erreu
   assert.equal((await getState()).checkins.find((c) => c.id === otherCheckin.id).note, otherCheckin.note);
 });
 
+test('modification de la valeur et de la date d’un check-in : suivi recalculé', async () => {
+  resetDb();
+  const created = await api('POST', '/projects/p_course/objectives', {
+    body: { title: 'Marche', metric: 'number', start: 0, target: 20, unit: 'km' },
+  });
+  const id = created.data.objectives.at(-1).id;
+  const add = (value, date) => api('POST', `/objectives/${id}/checkins`, { body: { value, date } });
+  const patch = (checkinId, body) => api('PATCH', `/objectives/${id}/checkins/${checkinId}`, { body });
+  const objective = (data) => data.objectives.find((o) => o.id === id);
+  const journal = (data) => data.checkins.filter((c) => c.objectiveId === id);
+
+  for (const [value, date] of [[8, '2026-03-01'], [15, '2026-04-01'], [20, '2026-05-01']]) {
+    assert.equal((await add(value, date)).status, 201);
+  }
+  let data = await getState();
+  let [first, second, third] = journal(data);
+  assert.equal(objective(data).completedAt, '2026-05-01');
+
+  // Corriger la valeur intermédiaire : les écarts suivants sont recalculés.
+  let res = await patch(second.id, { value: 12 });
+  assert.equal(res.status, 200);
+  assert.deepEqual(journal(res.data).map((c) => [c.value, c.delta]), [[8, 8], [12, 4], [20, 8]]);
+  assert.equal(objective(res.data).current, 20);
+  assert.equal(objective(res.data).completedAt, '2026-05-01');
+
+  // Corriger la valeur finale sous la cible : l'objectif est rouvert, l'écart devient négatif.
+  res = await patch(third.id, { value: 5 });
+  assert.deepEqual(journal(res.data).map((c) => [c.value, c.delta]), [[8, 8], [12, 4], [5, -7]]);
+  assert.equal(objective(res.data).current, 5);
+  assert.equal(objective(res.data).completedAt, null);
+
+  // Corriger la valeur et la date du dernier check-in : l'objectif se termine à la nouvelle date.
+  res = await patch(third.id, { value: 20, date: '2026-04-20' });
+  assert.equal(res.status, 200);
+  assert.equal(journal(res.data).at(-1).date, '2026-04-20');
+  assert.equal(objective(res.data).current, 20);
+  assert.equal(objective(res.data).completedAt, '2026-04-20');
+
+  // Changer seulement la date du check-in qui atteint la cible déplace la complétion.
+  res = await patch(third.id, { date: '2026-04-25' });
+  assert.equal(res.status, 200);
+  assert.equal(objective(res.data).completedAt, '2026-04-25');
+
+  // Changer la date d'un autre check-in ne touche pas la complétion.
+  res = await patch(second.id, { date: '2026-02-15' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(
+    journal(res.data).map((c) => [c.id, c.date]),
+    [[first.id, '2026-03-01'], [second.id, '2026-02-15'], [third.id, '2026-04-25']],
+  );
+  assert.equal(objective(res.data).completedAt, '2026-04-25');
+
+  // Valeur invalide, sous le départ, date invalide, corps vide : refus sans rien modifier.
+  const before = await getState();
+  assert.equal((await patch(first.id, { value: 'abc' })).status, 400);
+  assert.equal((await patch(first.id, { value: -1 })).status, 400);
+  assert.equal((await patch(first.id, { date: '2026-13-40' })).status, 400);
+  assert.equal((await patch(first.id, { date: '' })).status, 400);
+  assert.equal((await patch(first.id, {})).status, 400);
+  assert.deepEqual(await getState(), before);
+
+  // Pourcentage : valeur bornée à 100 sans erreur ; case : bascule terminé/rouvert.
+  const pct = (await api('POST', '/projects/p_course/objectives', { body: { title: 'Lecture', metric: 'percent', start: 20 } })).data.objectives.at(-1);
+  const pctCheck = (await api('POST', `/objectives/${pct.id}/checkins`, { body: { value: 50, date: '2026-02-01' } })).data.checkins.at(-1);
+  res = await api('PATCH', `/objectives/${pct.id}/checkins/${pctCheck.id}`, { body: { value: 150 } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.checkins.find((c) => c.id === pctCheck.id).value, 100);
+  assert.equal(res.data.objectives.find((o) => o.id === pct.id).completedAt, '2026-02-01');
+
+  const check = (await api('POST', '/projects/p_course/objectives', { body: { title: 'Jalon', metric: 'check' } })).data.objectives.at(-1);
+  const checkIn = (await api('POST', `/objectives/${check.id}/checkins`, { body: { value: 1, date: '2026-02-02' } })).data.checkins.at(-1);
+  res = await api('PATCH', `/objectives/${check.id}/checkins/${checkIn.id}`, { body: { value: 0 } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.checkins.find((c) => c.id === checkIn.id).value, 0);
+  assert.equal(res.data.objectives.find((o) => o.id === check.id).current, 0);
+  assert.equal(res.data.objectives.find((o) => o.id === check.id).completedAt, null);
+
+  // Isolement : objectif ou check-in inconnu, check-in d'un autre objectif.
+  assert.equal((await patch('inconnu', { value: 1 })).status, 404);
+  assert.equal((await api('PATCH', `/objectives/${id}/checkins/inconnu`, { body: { value: 1 } })).status, 404);
+  const other = before.checkins.find((c) => c.objectiveId !== id);
+  assert.equal((await api('PATCH', `/objectives/${id}/checkins/${other.id}`, { body: { value: 1 } })).status, 404);
+  assert.equal((await getState()).checkins.find((c) => c.id === other.id).value, other.value);
+});
+
 /* --------------------------- Sauvegarde (export/import) ---------------------- */
 
 test('objectif à la baisse : cible sous le départ, check-ins, suppression et import', async () => {

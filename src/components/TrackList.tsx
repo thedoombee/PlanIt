@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { Objective } from '../types';
+import type { CheckIn, Objective } from '../types';
 import { useApp } from '../store';
 import { useToast } from '../toast';
 import {
@@ -62,14 +62,16 @@ interface RowProps {
 }
 
 function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit }: RowProps) {
-  const { state, deleteObjective, deleteCheckin, updateCheckinNote } = useApp();
+  const { state, deleteObjective, deleteCheckin, updateCheckin } = useApp();
   const { push } = useToast();
   const [confirming, setConfirming] = useState(false);
   const [confirmCheckin, setConfirmCheckin] = useState<string | null>(null);
   const [deletingCheckin, setDeletingCheckin] = useState<string | null>(null);
   const [editingCheckin, setEditingCheckin] = useState<string | null>(null);
+  const [draftValue, setDraftValue] = useState('');
+  const [draftDate, setDraftDate] = useState('');
   const [draftNote, setDraftNote] = useState('');
-  const [savingNote, setSavingNote] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState<string | null>(null);
   const project = state.projects.find((p) => p.id === o.projectId);
   const status = objectiveStatus(o);
   const prog = objectiveProgress(o);
@@ -82,6 +84,8 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
       setConfirming(false);
       setConfirmCheckin(null);
       setEditingCheckin(null);
+      setDraftValue('');
+      setDraftDate('');
       setDraftNote('');
     }
   }, [expanded]);
@@ -92,12 +96,16 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
     }
     if (editingCheckin && !state.checkins.some((c) => c.id === editingCheckin)) {
       setEditingCheckin(null);
+      setDraftValue('');
+      setDraftDate('');
       setDraftNote('');
     }
   }, [state.checkins, confirmCheckin, editingCheckin]);
 
   const meta =
     o.metric === 'check' ? (prog >= 1 ? 'Fait' : 'À faire') : `${fmtValue(o.current, o.unit)} / ${fmtValue(o.target, o.unit)}`;
+  // Objectif à la baisse : la valeur d'un check-in ne peut pas dépasser le point de départ.
+  const descending = o.metric === 'number' && o.target < o.start;
 
   async function remove() {
     try {
@@ -108,29 +116,56 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
     }
   }
 
-  function startEditNote(checkinId: string, note: string) {
+  function startEdit(c: CheckIn) {
     setConfirmCheckin(null);
-    setEditingCheckin(checkinId);
-    setDraftNote(note);
+    setEditingCheckin(c.id);
+    setDraftValue(String(c.value));
+    setDraftDate(c.date);
+    setDraftNote(c.note);
   }
 
-  function cancelEditNote() {
+  function cancelEdit() {
     setEditingCheckin(null);
+    setDraftValue('');
+    setDraftDate('');
     setDraftNote('');
   }
 
-  async function saveNote(e: FormEvent, checkinId: string) {
+  async function saveEdit(e: FormEvent, c: CheckIn) {
     e.preventDefault();
-    setSavingNote(checkinId);
+    let nextValue: number;
+    if (o.metric === 'check') {
+      nextValue = draftValue === '1' ? 1 : 0;
+    } else {
+      nextValue = Number(draftValue);
+      if (draftValue.trim() === '' || !Number.isFinite(nextValue)) {
+        push('Entre une valeur numérique.', 'error');
+        return;
+      }
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(draftDate)) {
+      push('Choisis une date valide.', 'error');
+      return;
+    }
+    const note = draftNote.trim();
+    const valueChanged = nextValue !== c.value;
+    const dateChanged = draftDate !== c.date;
+    const noteChanged = note !== c.note;
+    if (!valueChanged && !dateChanged && !noteChanged) {
+      push('Aucune modification.');
+      cancelEdit();
+      return;
+    }
+    setSavingEdit(c.id);
     try {
-      const note = draftNote.trim();
-      await updateCheckinNote(o.id, checkinId, note);
-      push(note ? 'Note enregistrée.' : 'Note retirée.');
-      cancelEditNote();
+      await updateCheckin(o.id, c.id, { value: nextValue, date: draftDate, note });
+      if (valueChanged || dateChanged) push('Check-in modifié. Le suivi est recalculé.');
+      else push(note ? 'Note enregistrée.' : 'Note retirée.');
+      cancelEdit();
     } catch (err) {
       push(err instanceof Error ? err.message : 'Enregistrement impossible.', 'error');
     } finally {
-      setSavingNote(null);
+      setSavingEdit(null);
     }
   }
 
@@ -261,13 +296,9 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
                           <button
                             type="button"
                             className="history__edit-btn"
-                            onClick={() => startEditNote(c.id, c.note)}
-                            aria-label={
-                              c.note
-                                ? `Modifier la note du check-in du ${fmtDate(c.date)}`
-                                : `Ajouter une note au check-in du ${fmtDate(c.date)}`
-                            }
-                            title={c.note ? 'Modifier la note' : 'Ajouter une note'}
+                            onClick={() => startEdit(c)}
+                            aria-label={`Modifier le check-in du ${fmtDate(c.date)}`}
+                            title="Modifier ce check-in"
                             aria-expanded={editingCheckin === c.id}
                           >
                             <Pencil width={12} height={12} />
@@ -276,7 +307,7 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
                             type="button"
                             className="history__del"
                             onClick={() => {
-                              setEditingCheckin(null);
+                              cancelEdit();
                               setConfirmCheckin(c.id);
                             }}
                             aria-label={`Supprimer le check-in du ${fmtDate(c.date)}`}
@@ -287,33 +318,73 @@ function TrackRow({ objective: o, index, showProject, expanded, onToggle, onEdit
                         </span>
                       )}
                       {editingCheckin === c.id ? (
-                        <form className="history__edit" onSubmit={(e) => void saveNote(e, c.id)}>
-                          <input
-                            className="input"
-                            value={draftNote}
-                            onChange={(e) => setDraftNote(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') {
-                                e.preventDefault();
-                                cancelEditNote();
-                              }
-                            }}
-                            placeholder="Ce qui a marché, ce qui bloque…"
-                            aria-label={`Note du check-in du ${fmtDate(c.date)}`}
-                            maxLength={300}
-                            autoFocus
-                          />
-                          <button type="submit" className="btn btn--lime btn--sm" disabled={savingNote === c.id}>
-                            {savingNote === c.id ? '…' : 'Enregistrer'}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn--ghost btn--sm"
-                            onClick={cancelEditNote}
-                            disabled={savingNote === c.id}
-                          >
-                            Annuler
-                          </button>
+                        <form
+                          className="history__edit"
+                          onSubmit={(e) => void saveEdit(e, c)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              cancelEdit();
+                            }
+                          }}
+                        >
+                          <div className="history__edit-fields">
+                            {o.metric === 'check' ? (
+                              <select
+                                className="input history__edit-value"
+                                value={draftValue}
+                                onChange={(e) => setDraftValue(e.target.value)}
+                                aria-label={`État du check-in du ${fmtDate(c.date)}`}
+                                autoFocus
+                              >
+                                <option value="1">Terminé</option>
+                                <option value="0">Rouvert</option>
+                              </select>
+                            ) : (
+                              <input
+                                className="input history__edit-value"
+                                type="number"
+                                step="any"
+                                min={o.metric === 'percent' ? o.start : descending ? undefined : o.start}
+                                max={o.metric === 'percent' ? 100 : descending ? o.start : undefined}
+                                value={draftValue}
+                                onChange={(e) => setDraftValue(e.target.value)}
+                                aria-label={`Valeur du check-in du ${fmtDate(c.date)}${o.unit ? ` (${o.unit})` : ''}`}
+                                placeholder="Valeur"
+                                required
+                                autoFocus
+                              />
+                            )}
+                            <input
+                              className="input history__edit-date"
+                              type="date"
+                              value={draftDate}
+                              onChange={(e) => setDraftDate(e.target.value)}
+                              aria-label={`Date du check-in du ${fmtDate(c.date)}`}
+                              required
+                            />
+                            <input
+                              className="input history__edit-note"
+                              value={draftNote}
+                              onChange={(e) => setDraftNote(e.target.value)}
+                              placeholder="Note (facultatif)"
+                              aria-label={`Note du check-in du ${fmtDate(c.date)}`}
+                              maxLength={300}
+                            />
+                          </div>
+                          <div className="history__edit-actions">
+                            <button type="submit" className="btn btn--lime btn--sm" disabled={savingEdit === c.id}>
+                              {savingEdit === c.id ? '…' : 'Enregistrer'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--ghost btn--sm"
+                              onClick={cancelEdit}
+                              disabled={savingEdit === c.id}
+                            >
+                              Annuler
+                            </button>
+                          </div>
                         </form>
                       ) : c.note ? (
                         <span className="history__note">{c.note}</span>
